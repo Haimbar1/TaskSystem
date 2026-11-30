@@ -95,3 +95,48 @@ export async function portalSignIn(email) {
     return null;
   }
 }
+
+// Gives a local row to every portal member who may open this app in the business but hasn't signed
+// in yet, so they can be assigned tasks and get a phone filled in. Only adds: an existing user's
+// name/role/phone are never touched. Throttled per business; silent on any failure (the list just
+// shows who's already here). Returns the number of users added.
+const MEMBERS_EVERY_MS = 60 * 1000;
+const lastMembersSync = new Map();
+export async function syncPortalMembers(tenantId) {
+  const secret = process.env.SSO_SHARED_SECRET;
+  if (!secret) return 0;
+  const last = lastMembersSync.get(tenantId);
+  if (last && Date.now() - last < MEMBERS_EVERY_MS) return 0;
+  lastMembersSync.set(tenantId, Date.now());
+  try {
+    await ensureColumn();
+    const { rows: t } = await pool.query('SELECT portal_tenant_id FROM tenants WHERE id = $1', [tenantId]);
+    const portalId = Number(t[0]?.portal_tenant_id);
+    if (!portalId) return 0;
+    const token = jwt.sign({ typ: 'members', tenantId: portalId, module: 'tasks' }, secret, { expiresIn: '30s' });
+    const res = await fetch(`${PORTAL_URL}/api/sso/members`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) throw new Error(`portal ${res.status}`);
+    const { members } = await res.json();
+    let added = 0;
+    for (const m of Array.isArray(members) ? members : []) {
+      const email = String(m.email || '').toLowerCase().trim();
+      if (!email) continue;
+      const { rowCount } = await pool.query(
+        `INSERT INTO users (tenant_id, email, name, role)
+         SELECT $1, $2::text, $3, $4
+          WHERE NOT EXISTS (SELECT 1 FROM users WHERE tenant_id = $1 AND lower(email) = $2::text)`,
+        [tenantId, email, m.name || email, localRole(m.role)]
+      );
+      added += rowCount;
+    }
+    return added;
+  } catch (err) {
+    console.warn('[portal] syncing the business members failed:', err?.message);
+    return 0;
+  }
+}

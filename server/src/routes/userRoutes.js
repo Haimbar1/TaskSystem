@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { pool } from '../db.js';
 import { EMBED_USER_EMAIL, getEmbedToken, ensureOptionalUserEmail, isEmbedUser } from '../embed.js';
 import { recordAction } from '../services/auditLog.js';
+import { syncPortalMembers } from '../portalProvision.js';
 import { isValidWhatsAppNumber } from '../services/whatsapp.js';
 
 const router = Router();
@@ -21,6 +22,8 @@ async function requireEmbedUserAdmin(req, res, next) {
 
 // The embed service user (see embed.js) isn't a person, so it's never listed or assignable.
 router.get('/', async (req, res) => {
+  // A portal business: first give a row to members who haven't signed in yet (not an embedded one).
+  if (!(await getEmbedToken(req.tenantId))) await syncPortalMembers(req.tenantId);
   const { rows } = await pool.query(
     'SELECT id, name, email, phone, role FROM users WHERE tenant_id = $1 AND email IS DISTINCT FROM $2',
     [req.tenantId, EMBED_USER_EMAIL]

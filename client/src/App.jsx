@@ -73,9 +73,7 @@ export default function App() {
             <Route path="/meetings/:id" element={<MeetingDetailView />} />
             <Route
               path="/users"
-              element={
-                user.activeTenantHasEmbed || user.is_embed ? <UsersView /> : <Navigate to="/" replace />
-              }
+              element={canManageUsers ? <UsersView embedded={!!(user.activeTenantHasEmbed || user.is_embed)} /> : <Navigate to="/" replace />}
             />
             <Route
               path="/whatsapp-settings"

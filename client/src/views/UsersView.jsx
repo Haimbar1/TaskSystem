@@ -5,7 +5,9 @@ import CloseSettingsButton from '../components/CloseSettingsButton.jsx';
 
 const ROLE_LABELS = { admin: 'מנהל', member: 'חבר' };
 
-export default function UsersView() {
+// embedded: a Monday business (people managed here). Otherwise they come from the portal and only
+// their phone is completed here, so there's no add/delete.
+export default function UsersView({ embedded = false }) {
   const [users, setUsers] = useState([]);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -35,7 +37,7 @@ export default function UsersView() {
       setPhone('');
       load();
     } catch (err) {
-      setError('שגיאה בהוספת המשתמש (ייתכן שהמייל כבר קיים)');
+      setError('שגיאה בהוספת המשתמש (מייל קיים כבר, או טלפון לא תקין)');
       console.error(err);
     } finally {
       setSaving(false);
@@ -62,9 +64,10 @@ export default function UsersView() {
     <div className="space-y-4">
       <div className="bg-white border rounded-xl shadow-sm p-4">
         <div className="flex items-center justify-between mb-3">
-          <h2 className="font-semibold">הוספת משתמש</h2>
+          <h2 className="font-semibold">{embedded ? 'הוספת משתמש' : 'משתמשי העסק'}</h2>
           <CloseSettingsButton />
         </div>
+        {embedded && (
         <form onSubmit={handleSubmit} className="flex flex-wrap items-end gap-2">
           <div>
             <label className="block text-sm mb-1">
@@ -107,10 +110,12 @@ export default function UsersView() {
             {saving ? 'מוסיף…' : 'הוסף משתמש'}
           </button>
         </form>
+        )}
         {error && <p className="text-red-600 text-sm mt-2">{error}</p>}
         <p className="text-gray-500 text-sm mt-2">
-          משתמשי העסק נכנסים דרך Monday ולא מתחברים בעצמם, לכן מייל לא חובה. הטלפון
-          חובה כדי שיוכלו לקבל התראות בוואטסאפ.
+          {embedded
+            ? 'משתמשי העסק נכנסים דרך Monday ולא מתחברים בעצמם, לכן מייל לא חובה. הטלפון חובה כדי שיוכלו לקבל התראות בוואטסאפ.'
+            : 'המשתמשים מנוהלים בפורטל (הוספה, הסרה ושם). כאן משלימים לכל אחד טלפון כדי שיקבל התראות בוואטסאפ. אפשר לכתוב 050-1234567 או +972501234567, והמערכת ממירה לפורמט של וואטסאפ.'}
         </p>
       </div>
 
@@ -139,14 +144,16 @@ export default function UsersView() {
                   onClick={() => setEditingUser(u)}
                   className="text-emerald-700 hover:underline text-sm"
                 >
-                  ערוך
+                  {embedded ? 'ערוך' : 'עדכן טלפון'}
                 </button>
-                <button
-                  onClick={() => handleDelete(u)}
-                  className="text-red-600 hover:underline text-sm mr-3"
-                >
-                  מחק
-                </button>
+                {embedded && (
+                  <button
+                    onClick={() => handleDelete(u)}
+                    className="text-red-600 hover:underline text-sm mr-3"
+                  >
+                    מחק
+                  </button>
+                )}
               </td>
             </tr>
           ))}
@@ -157,6 +164,7 @@ export default function UsersView() {
       {editingUser && (
         <UserEditModal
           user={editingUser}
+          nameEditable={embedded}
           onClose={() => setEditingUser(null)}
           onSaved={handleUserSaved}
         />

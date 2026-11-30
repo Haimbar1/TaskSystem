@@ -110,11 +110,18 @@ export async function listApprovedTemplates({ accessToken, wabaId }) {
 }
 
 // Meta wants the number in international form, digits only: 050-1234567 → 972501234567.
+// Also handles "+972 (0)50-123-4567" and "972-050-1234567" (a stray 0 after the country code).
 export function toWhatsAppNumber(phone) {
-  const digits = String(phone).replace(/\D/g, '');
-  if (digits.startsWith('00')) return digits.slice(2);
-  if (digits.startsWith('0')) return `972${digits.slice(1)}`;
+  let digits = String(phone).replace(/\D/g, '');
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  else if (digits.startsWith('0')) return `972${digits.slice(1)}`;
+  if (digits.startsWith('9720')) digits = `972${digits.slice(4)}`;
   return digits;
+}
+
+// A number WhatsApp can actually reach: 9–15 digits once in international form.
+export function isValidWhatsAppNumber(phone) {
+  return /^\d{9,15}$/.test(toWhatsAppNumber(phone));
 }
 
 // Builds and sends the WhatsApp message for one recipient/event, and writes it to the outgoing log

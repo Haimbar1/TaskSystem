@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { pool } from '../db.js';
 import { EMBED_USER_EMAIL, getEmbedToken, ensureOptionalUserEmail, isEmbedUser } from '../embed.js';
 import { recordAction } from '../services/auditLog.js';
+import { isValidWhatsAppNumber } from '../services/whatsapp.js';
 
 const router = Router();
 
@@ -41,6 +42,7 @@ router.post('/invite', requireEmbedUserAdmin, async (req, res) => {
   if (!name || !phone) {
     return res.status(400).json({ error: 'name and phone are required' });
   }
+  if (!isValidWhatsAppNumber(phone)) return res.status(400).json({ error: 'invalid phone number' });
   try {
     await ensureOptionalUserEmail();
     const { rows } = await pool.query(
@@ -58,25 +60,33 @@ router.post('/invite', requireEmbedUserAdmin, async (req, res) => {
   }
 });
 
-// Updates an existing user's name/phone (see requireEmbedUserAdmin for who may). Email is left
-// alone here — it's the identity key Google login matches on (see
-// auth/googleStrategy.js), so changing it isn't part of this simple edit.
-router.patch('/:id', requireEmbedUserAdmin, async (req, res) => {
+// Updates an existing user's phone (and name). Embedded businesses (see requireEmbedUserAdmin)
+// manage name + phone here. For a portal business the people come from the portal, which owns the
+// name/email — so its admins may only complete the phone (the portal doesn't hold one), which is
+// what WhatsApp notifications need. Email is never changed here: it's the identity key Google
+// login matches on (see auth/googleStrategy.js).
+router.patch('/:id', async (req, res) => {
+  const embedded = !!(await getEmbedToken(req.tenantId));
+  const allowed = embedded
+    ? req.user.is_super_admin || isEmbedUser(req.user)
+    : req.user.is_super_admin || req.user.role === 'admin';
+  if (!allowed) return res.status(403).json({ error: 'Not allowed' });
+
   const { id } = req.params;
-  const { name, phone } = req.body;
-  if (!phone) {
-    return res.status(400).json({ error: 'phone is required' });
-  }
+  const phone = String(req.body.phone || '').trim();
+  if (!phone) return res.status(400).json({ error: 'phone is required' });
+  if (!isValidWhatsAppNumber(phone)) return res.status(400).json({ error: 'invalid phone number' });
   const { rows: before } = await pool.query('SELECT name, phone FROM users WHERE id = $1 AND tenant_id = $2', [
     id,
     req.tenantId,
   ]);
+  if (!before[0]) return res.status(404).json({ error: 'Not found' });
+  const name = embedded ? String(req.body.name ?? before[0].name ?? '').trim() : before[0].name;
   const { rows } = await pool.query(
     `UPDATE users SET name = $1, phone = $2 WHERE id = $3 AND tenant_id = $4
      RETURNING id, name, email, phone, role`,
     [name, phone, id, req.tenantId]
   );
-  if (!rows[0]) return res.status(404).json({ error: 'Not found' });
   await recordAction(req, {
     action: 'user_updated',
     details: `${before[0]?.name || '—'} · ${before[0]?.phone || '—'} ← ${rows[0].name || '—'} · ${rows[0].phone}`,

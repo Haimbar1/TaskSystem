@@ -3,7 +3,7 @@ import { api } from '../api.js';
 
 // Email isn't editable here — it's the identity key Google login matches
 // on (see server/src/auth/googleStrategy.js), so it's shown read-only.
-export default function UserEditModal({ user, onClose, onSaved }) {
+export default function UserEditModal({ user, onClose, onSaved, nameEditable = true }) {
   const [name, setName] = useState(user.name || '');
   const [phone, setPhone] = useState(user.phone || '');
   const [error, setError] = useState('');
@@ -40,7 +40,12 @@ export default function UserEditModal({ user, onClose, onSaved }) {
 
         <div>
           <label className="block text-sm mb-1">שם</label>
-          <input className="w-full border rounded p-2" value={name} onChange={(e) => setName(e.target.value)} />
+          <input
+            className={`w-full border rounded p-2 ${nameEditable ? '' : 'bg-gray-100 text-gray-500'}`}
+            value={name}
+            disabled={!nameEditable}
+            onChange={(e) => setName(e.target.value)}
+          />
         </div>
 
         <div>
@@ -51,6 +56,7 @@ export default function UserEditModal({ user, onClose, onSaved }) {
             type="tel"
             className="w-full border rounded p-2"
             value={phone}
+            placeholder="05XXXXXXXX"
             onChange={(e) => setPhone(e.target.value)}
           />
         </div>

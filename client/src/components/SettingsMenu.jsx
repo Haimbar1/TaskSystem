@@ -129,13 +129,11 @@ export default function SettingsMenu({ user, canManageUsers, onLogout }) {
                   הטמעה ב-Monday
                 </button>
               )}
-              {/* Only for an embedded business (activeTenantHasEmbed is super-admin only): its
-                  people never log in through the portal, so they're managed here. */}
-              {(user?.activeTenantHasEmbed || isEmbed) && (
-                <button onClick={() => go('/users')} className={itemClass}>
-                  משתמשי העסק (Monday)
-                </button>
-              )}
+              {/* An embedded business's people are managed here; a portal business's people come
+                  from the portal and only their phone is completed here. */}
+              <button onClick={() => go('/users')} className={itemClass}>
+                {user?.activeTenantHasEmbed || isEmbed ? 'משתמשי העסק (Monday)' : 'משתמשי העסק וטלפונים'}
+              </button>
             </>
           )}
 

@@ -12,6 +12,7 @@ import tenantRoutes from './routes/tenantRoutes.js';
 import whatsappWebhookRoutes from './routes/whatsappWebhookRoutes.js';
 import openTaskRoutes from './routes/openTaskRoutes.js';
 import helpRoutes from './routes/helpRoutes.js';
+import meetingRoutes from './routes/meetingRoutes.js';
 import { requireAuth } from './middleware/requireAuth.js';
 import { requireTenant } from './middleware/tenant.js';
 import { dropStaleEmbedSession } from './embed.js';
@@ -65,6 +66,8 @@ app.use('/api/whatsapp', whatsappWebhookRoutes);
 // The task link in WhatsApp messages — no login; see openTaskRoutes.js.
 app.use('/api/open', openTaskRoutes);
 app.use('/api/tasks', requireAuth, requireTenant, taskRoutes);
+// Recorded meetings and voice notes → summary, tasks, WhatsApp (routes/meetingRoutes.js)
+app.use('/api/meetings', requireAuth, requireTenant, meetingRoutes);
 app.use('/api/users', requireAuth, requireTenant, userRoutes);
 // The help assistant (asks the CRM's help service — see routes/helpRoutes.js)
 app.use('/api/help', requireAuth, requireTenant, helpRoutes);

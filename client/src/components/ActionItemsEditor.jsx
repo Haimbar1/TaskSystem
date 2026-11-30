@@ -1,0 +1,61 @@
+// The action items of a meeting / voice note: title, assignee and due date per row. What the
+// recording didn't say (no assignee, no date) is highlighted so the person fills it in before the
+// tasks are created.
+export default function ActionItemsEditor({ items, users, onChange, disabled = false }) {
+  const set = (i, patch) => onChange(items.map((it, j) => (j === i ? { ...it, ...patch } : it)));
+  const remove = (i) => onChange(items.filter((_, j) => j !== i));
+  const missing = 'border-amber-400 bg-amber-50';
+  return (
+    <div className="space-y-2">
+      {items.map((it, i) => {
+        const locked = disabled || Boolean(it.task_id);
+        return (
+          <div key={it.id || i} className="border rounded-lg p-2 bg-white space-y-2">
+            <div className="flex gap-2">
+              <input
+                value={it.title}
+                disabled={locked}
+                onChange={(e) => set(i, { title: e.target.value })}
+                className="flex-1 border rounded px-2 py-1 text-sm"
+                placeholder="מה צריך לעשות"
+              />
+              {it.task_id ? (
+                <span className="text-xs text-emerald-700 self-center whitespace-nowrap">✓ נוצרה משימה</span>
+              ) : (
+                <button type="button" onClick={() => remove(i)} disabled={disabled} className="text-gray-400 hover:text-red-600 px-1" title="הסר">
+                  ✕
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <select
+                value={it.assignee_user_id || ''}
+                disabled={locked}
+                onChange={(e) => set(i, { assignee_user_id: e.target.value || null })}
+                className={`border rounded px-2 py-1 text-sm ${it.assignee_user_id ? '' : missing}`}
+              >
+                <option value="">אחראי: לא זוהה — בחרו</option>
+                {users.map((u) => (
+                  <option key={u.id} value={u.id}>{u.name}</option>
+                ))}
+              </select>
+              <input
+                type="date"
+                value={it.due_date || ''}
+                disabled={locked}
+                onChange={(e) => set(i, { due_date: e.target.value || null })}
+                className={`border rounded px-2 py-1 text-sm ${it.due_date ? '' : missing}`}
+                title={it.due_date ? 'תאריך יעד' : 'תאריך יעד לא זוהה — בחרו'}
+              />
+            </div>
+          </div>
+        );
+      })}
+      {!disabled && (
+        <button type="button" onClick={() => onChange([...items, { title: '', description: '', assignee_user_id: null, due_date: null }])} className="text-sm text-teal-700 hover:underline">
+          + הוסף נקודה
+        </button>
+      )}
+    </div>
+  );
+}

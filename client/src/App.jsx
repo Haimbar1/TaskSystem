@@ -12,6 +12,8 @@ import WhatsAppLogView from './views/WhatsAppLogView.jsx';
 import EmbedSettingsView from './views/EmbedSettingsView.jsx';
 import StatusSettingsView from './views/StatusSettingsView.jsx';
 import AuditLogView from './views/AuditLogView.jsx';
+import MeetingsView from './views/MeetingsView.jsx';
+import MeetingDetailView from './views/MeetingDetailView.jsx';
 import WhatsAppSentToast from './components/WhatsAppSentToast.jsx';
 import { HelpWidget } from './components/HelpWidget.tsx';
 import { helpFetch } from './api.js';
@@ -67,6 +69,8 @@ export default function App() {
             <Route path="/" element={<TableView />} />
             <Route path="/kanban/status" element={<KanbanStatusView />} />
             <Route path="/kanban/assignee" element={<KanbanAssigneeView />} />
+            <Route path="/meetings" element={<MeetingsView />} />
+            <Route path="/meetings/:id" element={<MeetingDetailView />} />
             <Route
               path="/users"
               element={

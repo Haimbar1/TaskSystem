@@ -3,6 +3,7 @@ import { NavLink } from 'react-router-dom';
 import { useAppContext } from '../context/AppContext.jsx';
 import { api } from '../api.js';
 import TaskFormModal from './TaskFormModal.jsx';
+import RecorderModal from './RecorderModal.jsx';
 import SettingsMenu from './SettingsMenu.jsx';
 import AppSwitcher from './AppSwitcher.jsx';
 import ActingUserPicker from './ActingUserPicker.jsx';
@@ -18,6 +19,7 @@ function inIframe() {
 export default function Nav() {
   const { user, bumpRefresh } = useAppContext();
   const [showTaskForm, setShowTaskForm] = useState(false);
+  const [showRecorder, setShowRecorder] = useState(false);
 
   // Inside Monday the shared embed login stands in for the business admin (server tenantRoutes.js)
   const canManageUsers = user?.role === 'admin' || user?.is_super_admin || user?.is_embed;
@@ -71,6 +73,9 @@ export default function Nav() {
             <NavLink to="/kanban/assignee" className={(s) => `hidden sm:block ${linkClass(s)}`}>
               קנבן לפי אחראי
             </NavLink>
+            <NavLink to="/meetings" className={linkClass}>
+              פגישות
+            </NavLink>
             {/* The action log in the bar (Haim, 2026-10-28) — the business's people are in the gear
                 menu ("משתמשי העסק (Monday)"). */}
             {canManageUsers && (
@@ -83,6 +88,14 @@ export default function Nav() {
           <div className="flex items-center gap-2">
             {/* Shared Monday login: who's using this device, for the action log. */}
             {user?.is_embed && <ActingUserPicker />}
+            <button
+              onClick={() => setShowRecorder(true)}
+              title="הקלטת ישיבה או הודעה קולית"
+              aria-label="הקלטה"
+              className="whitespace-nowrap px-2.5 sm:px-3 py-2 rounded-lg border border-white/20 text-sm text-white hover:bg-white/10 transition-colors"
+            >
+              🎙
+            </button>
             <button
               onClick={() => setShowTaskForm(true)}
               className="whitespace-nowrap px-2.5 sm:px-3 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-white text-sm font-medium transition-colors"
@@ -106,6 +119,7 @@ export default function Nav() {
         </div>
       </nav>
 
+      {showRecorder && <RecorderModal onClose={() => setShowRecorder(false)} />}
       {showTaskForm && (
         <TaskFormModal
           onClose={() => setShowTaskForm(false)}

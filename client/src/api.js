@@ -92,6 +92,23 @@ export const api = {
     if (!res.ok) throw new Error(`API error ${res.status}`);
     return res.blob();
   },
+  // Meetings and voice notes (server/src/routes/meetingRoutes.js). created_by is only used inside an
+  // embed, where the shared login needs to be told who is acting.
+  getMeetings: () => request('/api/meetings'),
+  getMeeting: (id) => request(`/api/meetings/${id}`),
+  updateMeeting: (id, data) => request(`/api/meetings/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteMeeting: (id) => request(`/api/meetings/${id}`, { method: 'DELETE' }),
+  uploadMeetingAudio: (uploadId, idx, blob) =>
+    request(`/api/meetings/audio/${uploadId}/${idx}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: blob,
+    }),
+  analyzeRecording: (data) =>
+    request('/api/meetings/analyze', { method: 'POST', body: JSON.stringify({ created_by: getActingUserId() || undefined, ...data }) }),
+  createTasksFromItems: (data) =>
+    request('/api/meetings/create-tasks', { method: 'POST', body: JSON.stringify({ created_by: getActingUserId() || undefined, ...data }) }),
+  sendMeetingSummary: (id) => request(`/api/meetings/${id}/send-summary`, { method: 'POST' }),
   getUsers: () => request('/api/users'),
   inviteUser: (data) => request('/api/users/invite', { method: 'POST', body: JSON.stringify(data) }),
   updateUser: (id, data) => request(`/api/users/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),

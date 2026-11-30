@@ -1,0 +1,214 @@
+import { pool } from '../db.js';
+import { whatsappCredentials } from '../tenantSecrets.js';
+import { GRAPH_API_URL, toWhatsAppNumber } from './whatsapp.js';
+import { recordMessage } from './whatsappLog.js';
+import { inSendWindowFor, nextSendTime, formatSendTime } from './sendWindow.js';
+import { messageLink, defaultMessageLink } from './messageLink.js';
+
+// Same as migrations/012_meetings.sql (keep in sync), inlined so a serverless deploy creates the
+// tables on first use.
+const CREATE = `
+CREATE TABLE IF NOT EXISTS meetings (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  title TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '',
+  transcript TEXT NOT NULL DEFAULT '',
+  created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  summary_sent_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS meetings_tenant_created ON meetings (tenant_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS meeting_participants (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  meeting_id UUID NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+  user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  name TEXT NOT NULL DEFAULT '',
+  phone TEXT
+);
+CREATE TABLE IF NOT EXISTS meeting_action_items (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  meeting_id UUID NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  assignee_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  due_date DATE,
+  task_id UUID REFERENCES tasks(id) ON DELETE SET NULL,
+  position INT NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS meeting_audio_chunks (
+  upload_id UUID NOT NULL,
+  idx INT NOT NULL,
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  data BYTEA NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (upload_id, idx)
+);`;
+
+let ready = false;
+export async function ensureMeetingTables() {
+  if (ready) return;
+  await pool.query(CREATE);
+  ready = true;
+}
+
+// Audio arrives in pieces (a request body is capped at ~4.5MB on Vercel).
+export const CHUNK_MAX_BYTES = 4 * 1024 * 1024;
+
+export async function saveChunk(tenantId, uploadId, idx, data) {
+  await ensureMeetingTables();
+  await pool.query(
+    `INSERT INTO meeting_audio_chunks (upload_id, idx, tenant_id, data) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (upload_id, idx) DO UPDATE SET data = EXCLUDED.data`,
+    [uploadId, idx, tenantId, data]
+  );
+}
+
+export async function takeAudio(tenantId, uploadId) {
+  await ensureMeetingTables();
+  const { rows } = await pool.query(
+    'SELECT data FROM meeting_audio_chunks WHERE upload_id = $1 AND tenant_id = $2 ORDER BY idx',
+    [uploadId, tenantId]
+  );
+  await pool.query('DELETE FROM meeting_audio_chunks WHERE upload_id = $1 AND tenant_id = $2', [uploadId, tenantId]);
+  await pool.query("DELETE FROM meeting_audio_chunks WHERE created_at < now() - interval '1 day'");
+  return rows.length ? Buffer.concat(rows.map((r) => r.data)) : null;
+}
+
+// A meeting with its participants and action items (due_date comes back as "YYYY-MM-DD").
+export async function getMeeting(tenantId, id) {
+  await ensureMeetingTables();
+  const { rows } = await pool.query(
+    `SELECT m.id, m.title, m.summary, m.transcript, m.created_at, m.summary_sent_at, m.created_by, u.name AS created_by_name
+       FROM meetings m LEFT JOIN users u ON u.id = m.created_by WHERE m.id = $1 AND m.tenant_id = $2`,
+    [id, tenantId]
+  );
+  if (!rows[0]) return null;
+  const [p, i] = await Promise.all([
+    pool.query('SELECT id, user_id, name, phone FROM meeting_participants WHERE meeting_id = $1 ORDER BY name', [id]),
+    pool.query(
+      `SELECT id, title, description, assignee_user_id, due_date, task_id FROM meeting_action_items
+        WHERE meeting_id = $1 ORDER BY position`,
+      [id]
+    ),
+  ]);
+  return { ...rows[0], participants: p.rows, items: i.rows };
+}
+
+export async function listMeetings(tenantId) {
+  await ensureMeetingTables();
+  const { rows } = await pool.query(
+    `SELECT m.id, m.title, m.created_at, m.summary_sent_at,
+            (SELECT count(*) FROM meeting_participants p WHERE p.meeting_id = m.id)::int AS participants,
+            (SELECT count(*) FROM meeting_action_items i WHERE i.meeting_id = m.id)::int AS items,
+            (SELECT count(*) FROM meeting_action_items i WHERE i.meeting_id = m.id AND i.task_id IS NOT NULL)::int AS tasks
+       FROM meetings m WHERE m.tenant_id = $1 ORDER BY m.created_at DESC LIMIT 200`,
+    [tenantId]
+  );
+  return rows;
+}
+
+// Replaces a meeting's participants / action items (the review screen sends the whole list).
+export async function replaceParticipants(client, meetingId, participants = []) {
+  await client.query('DELETE FROM meeting_participants WHERE meeting_id = $1', [meetingId]);
+  for (const p of participants) {
+    if (!String(p.name || '').trim() && !p.user_id) continue;
+    await client.query('INSERT INTO meeting_participants (meeting_id, user_id, name, phone) VALUES ($1, $2, $3, $4)', [
+      meetingId, p.user_id || null, String(p.name || '').trim(), String(p.phone || '').trim() || null,
+    ]);
+  }
+}
+
+export async function replaceItems(client, meetingId, items = []) {
+  // items already turned into tasks keep their link: only the not-yet-created ones are rewritten
+  await client.query('DELETE FROM meeting_action_items WHERE meeting_id = $1 AND task_id IS NULL', [meetingId]);
+  let position = 0;
+  for (const it of items) {
+    if (it.task_id || !String(it.title || '').trim()) continue;
+    await client.query(
+      `INSERT INTO meeting_action_items (meeting_id, title, description, assignee_user_id, due_date, position)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [meetingId, it.title.trim(), it.description || '', it.assignee_user_id || null, it.due_date || null, position++]
+    );
+  }
+}
+
+// Meta wants one line per variable (no newlines/tabs), and the field is limited.
+const oneLine = (s, max) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, max) || '—';
+const TEMPLATE = {
+  name: process.env.MEETING_TEMPLATE_NAME || 'meeting_summary',
+  language: 'he',
+  // {{1}} שלום, {{2}} כותרת הישיבה, {{3}} סיכום בשורה אחת, {{4}} קישור לסיכום המלא
+  body: 'שלום {{1}},\nסיכום הישיבה *{{2}}*:\n{{3}}\nהסיכום המלא ונקודות לביצוע:\n{{4}}',
+};
+
+// Sends the summary to every participant that has a phone (a system user's phone, or the one typed
+// for a guest), through the approved `meeting_summary` template, and logs each message.
+// Returns { held?, sendAt?, results: [{ name, ok, error? }] }; { error } when WhatsApp isn't set up.
+export async function sendMeetingSummary(tenantId, meeting) {
+  const { values } = await whatsappCredentials(tenantId);
+  const accessToken = values.whatsapp_access_token;
+  const phoneNumberId = values.whatsapp_phone_number_id;
+  if (!accessToken || !phoneNumberId) return { error: 'לא הוגדר וואטסאפ לעסק (הפורטל ← מזהים וחיבורים)' };
+  if (!(await inSendWindowFor(tenantId))) {
+    return { held: true, sendAt: formatSendTime(nextSendTime()), results: [] };
+  }
+  const base = await messageLink(tenantId);
+  const link = base === defaultMessageLink() ? `${base}meetings/${meeting.id}` : base;
+  const { rows: users } = await pool.query(
+    'SELECT id, name, phone FROM users WHERE tenant_id = $1 AND id = ANY($2)',
+    [tenantId, meeting.participants.map((p) => p.user_id).filter(Boolean)]
+  );
+  const byId = new Map(users.map((u) => [u.id, u]));
+  const results = [];
+  for (const p of meeting.participants) {
+    const u = p.user_id ? byId.get(p.user_id) : null;
+    const name = u?.name || p.name;
+    const phone = u?.phone || p.phone;
+    const logBase = { tenantId, taskTitle: meeting.title, userId: u?.id, recipientName: name, eventType: 'meeting_summary', templateName: TEMPLATE.name };
+    if (!phone) {
+      await recordMessage({ ...logBase, status: 'skipped', error: 'אין מספר טלפון' });
+      results.push({ name, ok: false, error: 'אין מספר טלפון' });
+      continue;
+    }
+    const params = [oneLine(name, 60), oneLine(meeting.title, 80), oneLine(meeting.summary, 700), ` ${link}`];
+    const to = toWhatsAppNumber(phone);
+    let wamid = null;
+    let error = null;
+    try {
+      const res = await fetch(`${GRAPH_API_URL}/${phoneNumberId}/messages`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          to,
+          type: 'template',
+          template: {
+            name: TEMPLATE.name,
+            language: { code: TEMPLATE.language },
+            components: [{ type: 'body', parameters: params.map((text) => ({ type: 'text', text })) }],
+          },
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok) wamid = data?.messages?.[0]?.id || null;
+      else error = data?.error ? [data.error.code && `(${data.error.code})`, data.error.error_user_msg || data.error.message].filter(Boolean).join(' ') : `HTTP ${res.status}`;
+    } catch (err) {
+      error = err?.message || 'network error';
+    }
+    await recordMessage({
+      ...logBase,
+      to,
+      text: TEMPLATE.body.replace(/\{\{(\d+)\}\}/g, (m, n) => params[Number(n) - 1] ?? m),
+      wamid,
+      status: error ? 'failed' : 'accepted',
+      error,
+    });
+    results.push({ name, ok: !error, error: error || undefined });
+  }
+  if (results.some((r) => r.ok)) {
+    await pool.query('UPDATE meetings SET summary_sent_at = now() WHERE id = $1', [meeting.id]);
+  }
+  return { results };
+}

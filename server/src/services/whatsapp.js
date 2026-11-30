@@ -7,7 +7,7 @@ import { recordMessage } from './whatsappLog.js';
 import { taskLinkFor } from '../routes/openTaskRoutes.js';
 import { inSendWindow, inSendWindowFor, anyHourTenantIds, nextSendTime, formatSendTime } from './sendWindow.js';
 
-const GRAPH_API_URL = 'https://graph.facebook.com/v20.0';
+export const GRAPH_API_URL = 'https://graph.facebook.com/v20.0';
 
 // A business with WhatsApp details (token + Phone Number ID — the portal vault, see
 // tenantSecrets.js) sends every notification for real through the Meta Cloud API; a business
@@ -110,7 +110,7 @@ export async function listApprovedTemplates({ accessToken, wabaId }) {
 }
 
 // Meta wants the number in international form, digits only: 050-1234567 → 972501234567.
-function toWhatsAppNumber(phone) {
+export function toWhatsAppNumber(phone) {
   const digits = String(phone).replace(/\D/g, '');
   if (digits.startsWith('00')) return digits.slice(2);
   if (digits.startsWith('0')) return `972${digits.slice(1)}`;

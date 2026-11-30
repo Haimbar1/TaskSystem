@@ -2,10 +2,24 @@
   "buildCommand": "npm install --prefix client && npm run build --prefix client && npm install --prefix server",
   "outputDirectory": "client/dist",
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api/[...all]" },
-    { "source": "/((?!api/).*)", "destination": "/index.html" }
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/[...all]"
+    },
+    {
+      "source": "/((?!api/).*)",
+      "destination": "/index.html"
+    }
   ],
   "crons": [
-    { "path": "/api/cron/check-overdue", "schedule": "0 * * * *" }
-  ]
+    {
+      "path": "/api/cron/check-overdue",
+      "schedule": "0 * * * *"
+    }
+  ],
+  "functions": {
+    "api/[...all].js": {
+      "maxDuration": 300
+    }
+  }
 }

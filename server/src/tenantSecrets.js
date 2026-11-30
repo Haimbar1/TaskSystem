@@ -131,3 +131,14 @@ export async function writeToVault(tenantId, values, byEmail) {
     return { ok: false, error: err?.message || 'portal-unreachable' };
   }
 }
+
+// One value from the business's portal vault (e.g. OPENAI_API_KEY, ANTHROPIC_API_KEY for the
+// meetings screen). Only the original business falls back to the Vercel environment, as above.
+export async function getVaultSecret(tenantId, key) {
+  const row = await tenantRow(tenantId);
+  const portalId = row.portal_tenant_id ? Number(row.portal_tenant_id) : null;
+  const vault = portalId ? await fetchFromPortal(portalId) : {};
+  if (vault[key]) return vault[key];
+  if (portalId === ORIGINAL_PORTAL_TENANT && process.env[key]) return process.env[key];
+  return '';
+}

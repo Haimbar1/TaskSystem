@@ -1,0 +1,93 @@
+import { getVaultSecret } from '../tenantSecrets.js';
+
+// Speech-to-text and meeting analysis for the meetings screen. The API keys come from the
+// business's portal vault (tenantSecrets.js getVaultSecret): OPENAI_API_KEY (transcription) and
+// ANTHROPIC_API_KEY (summary + action items).
+
+const TRANSCRIBE_MODEL = process.env.TRANSCRIBE_MODEL || 'whisper-1';
+const SUMMARY_MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5';
+
+export class MissingKeyError extends Error {}
+
+export async function transcribe(tenantId, buffer, mime = 'audio/webm') {
+  const key = await getVaultSecret(tenantId, 'OPENAI_API_KEY');
+  if (!key) throw new MissingKeyError('חסר מפתח OPENAI_API_KEY בפורטל (מזהים וחיבורים) לתמלול');
+  const ext = /mp4|m4a|aac/.test(mime) ? 'm4a' : /ogg/.test(mime) ? 'ogg' : /wav/.test(mime) ? 'wav' : 'webm';
+  const form = new FormData();
+  form.append('file', new Blob([buffer], { type: mime }), `recording.${ext}`);
+  form.append('model', TRANSCRIBE_MODEL);
+  form.append('language', 'he');
+  const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}` },
+    body: form,
+    signal: AbortSignal.timeout(280000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`התמלול נכשל: ${data?.error?.message || res.status}`);
+  return String(data.text || '').trim();
+}
+
+const toIsoDate = (d) => d.toISOString().slice(0, 10);
+
+// kind 'meeting': title, summary, participants and action items. kind 'tasks' (a voice note): the
+// action items only. Returns { title, summary, participants: [name], items: [{ title, description,
+// assignee_name|null, due_date|null }] }; whatever the speech doesn't say stays null.
+export async function analyze(tenantId, transcript, { kind, userNames = [], today = new Date(), hint = '' }) {
+  const key = await getVaultSecret(tenantId, 'ANTHROPIC_API_KEY');
+  if (!key) throw new MissingKeyError('חסר מפתח ANTHROPIC_API_KEY בפורטל (מזהים וחיבורים) לסיכום');
+  const weekday = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'][today.getDay()];
+  const system = [
+    'אתה עוזר שמנתח תמלול בעברית של ' + (kind === 'meeting' ? 'ישיבה' : 'הודעה קולית עם דברים לעשות') + '.',
+    `היום יום ${weekday}, ${toIsoDate(today)}. המר תאריכים יחסיים ("עד יום חמישי", "בשבוע הבא") לתאריך מדויק YYYY-MM-DD.`,
+    'אל תמציא: אם האחראי או התאריך לא נאמרו במפורש, החזר null.',
+    userNames.length ? `שמות המשתמשים במערכת: ${userNames.join(', ')}. ב-assignee_name החזר את השם כפי שהוא ברשימה, אם הוזכר.` : '',
+    hint ? `הקשר מהמשתמש: ${hint}` : '',
+    'החזר JSON בלבד, בלי טקסט נוסף, במבנה:',
+    '{"title": string, "summary": string, "participants": [string], "items": [{"title": string, "description": string, "assignee_name": string|null, "due_date": string|null}]}',
+    kind === 'meeting'
+      ? 'summary: סיכום תמציתי של הישיבה (עד כ-8 שורות) כולל החלטות. items: כל הנקודות לביצוע ולמעקב.'
+      : 'summary: משפט אחד. items: כל מה שצריך לעשות לפי ההודעה, כל דבר בנפרד.',
+  ].filter(Boolean).join('\n');
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({ model: SUMMARY_MODEL, max_tokens: 4096, system, messages: [{ role: 'user', content: transcript }] }),
+    signal: AbortSignal.timeout(280000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`הסיכום נכשל: ${data?.error?.message || res.status}`);
+  const text = (data.content || []).map((c) => c.text || '').join('');
+  const json = text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1);
+  let out;
+  try {
+    out = JSON.parse(json);
+  } catch {
+    throw new Error('הסיכום חזר בפורמט לא תקין, נסו שוב');
+  }
+  const clean = (s) => (typeof s === 'string' && s.trim() ? s.trim() : null);
+  return {
+    title: clean(out.title) || '',
+    summary: clean(out.summary) || '',
+    participants: Array.isArray(out.participants) ? out.participants.map(clean).filter(Boolean) : [],
+    items: (Array.isArray(out.items) ? out.items : [])
+      .map((i) => ({
+        title: clean(i.title),
+        description: clean(i.description) || '',
+        assignee_name: clean(i.assignee_name),
+        due_date: /^\d{4}-\d{2}-\d{2}$/.test(i.due_date || '') ? i.due_date : null,
+      }))
+      .filter((i) => i.title),
+  };
+}
+
+// Matches a spoken name to exactly one user ({id, name}); null when none or more than one match.
+export function matchUser(name, users) {
+  if (!name) return null;
+  const norm = (s) => String(s).trim().toLowerCase();
+  const n = norm(name);
+  const exact = users.filter((u) => norm(u.name) === n);
+  if (exact.length === 1) return exact[0];
+  const part = users.filter((u) => norm(u.name).includes(n) || n.includes(norm(u.name).split(' ')[0]));
+  return part.length === 1 ? part[0] : null;
+}

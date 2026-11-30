@@ -2,6 +2,7 @@ import express, { Router } from 'express';
 import { pool } from '../db.js';
 import { logActivity, previewPendingUpdate, sendPendingUpdate } from '../services/notifications.js';
 import { EMBED_USER_EMAIL, isEmbedUser } from '../embed.js';
+import { resolveCreatorId, createTaskRecord } from '../services/taskCreate.js';
 import { takePendingTask } from './openTaskRoutes.js';
 import { getStatuses, finalKeys } from '../services/taskStatuses.js';
 import { actorFor, requireActor, recordAction, describeFieldChange, userNames } from '../services/auditLog.js';
@@ -292,62 +293,16 @@ router.post('/', async (req, res) => {
 
   // Logged in through an embed (shared service user): the real creator is picked in the form, so
   // they're the one recorded (and notified on later changes) instead of the service user.
-  let creatorId = req.user.id;
-  if (isEmbedUser(req.user)) {
-    const { rows } = await pool.query(
-      'SELECT id FROM users WHERE id = $1 AND tenant_id = $2 AND email IS DISTINCT FROM $3',
-      [req.body.created_by || null, req.tenantId, EMBED_USER_EMAIL]
-    );
-    if (!rows[0]) return res.status(400).json({ error: 'created_by is required' });
-    creatorId = rows[0].id;
-  }
+  const creatorId = await resolveCreatorId(req);
+  if (!creatorId) return res.status(400).json({ error: 'created_by is required' });
 
-  // New tasks open in the business's first status (never an ending one, see taskStatuses.js).
-  const [firstStatus] = await getStatuses(req.tenantId);
-
-  const client = await pool.connect();
   try {
-    await client.query('BEGIN');
-    const { rows } = await client.query(
-      `INSERT INTO tasks (tenant_id, title, description, priority, due_date, created_by, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-      [req.tenantId, title, description, priority, due_date, creatorId, firstStatus.key]
-    );
-    const task = rows[0];
-    for (const userId of assignee_ids) {
-      await client.query(
-        'INSERT INTO task_assignees (task_id, user_id) VALUES ($1, $2)',
-        [task.id, userId]
-      );
-    }
-    await client.query('COMMIT');
-    // Inside Monday nobody may have picked "who am I" yet; the creator picked in the form did it.
-    req.actor = await actorFor(req);
-    if (req.actor.viaMonday && !req.actor.userId) {
-      req.actor = { ...req.actor, userId: creatorId, name: await userNames([creatorId]) };
-    }
-    await recordAction(req, {
-      action: 'task_created',
-      task,
-      details: assignee_ids.length ? `אחראים: ${await userNames(assignee_ids)}` : null,
-    });
-    await logActivity({
-      task,
-      userId: creatorId,
-      field: 'created',
-      oldValue: null,
-      newValue: null,
-      eventType: 'assigned',
-    });
+    const task = await createTaskRecord(req, creatorId, { title, description, priority, due_date, assignee_ids });
     const whatsappUpdate = req.body.send_update ? await sendUpdateAndRecord(req, task) : null;
     res.status(201).json({ ...task, whatsappUpdate });
   } catch (err) {
     console.error('POST /api/tasks failed:', err);
-    await client.query('ROLLBACK');
     res.status(500).json({ error: err.message });
-    return;
-  } finally {
-    client.release();
   }
 });
 

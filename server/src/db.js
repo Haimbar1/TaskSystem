@@ -15,4 +15,9 @@ export const pool = new pg.Pool({
   ssl: process.env.DATABASE_URL?.includes('sslmode=require')
     ? { rejectUnauthorized: false }
     : undefined,
+  // Eight apps share one Postgres: few connections per serverless instance, released fast
+  // (default was 10 per instance -> "too many clients already").
+  max: 3,
+  idleTimeoutMillis: 8000,
+  connectionTimeoutMillis: 10000,
 });

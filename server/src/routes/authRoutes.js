@@ -129,7 +129,11 @@ router.post('/switcher/token', async (req, res, next) => {
   const { moduleKey } = req.body || {};
   if (!moduleKey) return res.status(400).json({ error: 'missing-module-key' });
   try {
-    const { ok, status, data } = await callPortal('token-for', req.user.email.toLowerCase(), { moduleKey });
+    // open the other system in the business the person works in now (not the portal's default one)
+    const activeId = req.user.is_super_admin && req.session.activeTenantId ? req.session.activeTenantId : req.user.tenant_id;
+    const { rows: tr } = await pool.query('SELECT * FROM tenants WHERE id = $1', [activeId]);
+    const tenantId = Number(tr[0]?.portal_tenant_id) || undefined;
+    const { ok, status, data } = await callPortal('token-for', req.user.email.toLowerCase(), { moduleKey, tenantId });
     if (!ok) return res.status(status).json(data);
     const sep = data.baseUrl.includes('?') ? '&' : '?';
     res.json({ redirectUrl: `${data.baseUrl}${sep}sso_token=${encodeURIComponent(data.ssoToken)}` });

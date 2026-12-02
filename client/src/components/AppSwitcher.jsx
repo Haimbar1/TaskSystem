@@ -85,6 +85,16 @@ export default function AppSwitcher() {
             <p className="text-xs text-gray-400 text-center py-4">אין מערכות נוספות זמינות</p>
           ) : (
             <div className="grid grid-cols-3 gap-2">
+              <a
+                href="https://portal.smartesek.com"
+                target="_blank"
+                rel="noreferrer"
+                title="מעבר לפורטל"
+                className="flex flex-col items-center gap-1 p-2 rounded-lg hover:bg-gray-50 transition-colors"
+              >
+                <span className="text-2xl">🏠</span>
+                <span className="text-[10px] text-gray-600 truncate w-full text-center">הפורטל</span>
+              </a>
               {modules.map((m) => (
                 <button
                   key={m.key}

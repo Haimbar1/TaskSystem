@@ -11,7 +11,7 @@ const WA_ICON = (
   </svg>
 );
 
-const ICONS = { CRM: '📇', WHATSAPP: WA_ICON, TASKS: '✅', BOTAPP: '🤖', SITE: '🌐', PRICING: '🧮', PURCHASING: '🛒', ONBOARDING: '🚀', TASKSYSTEM: '✅' };
+const ICONS = { CRM: '📇', WHATSAPP: WA_ICON, TASKS: '✅', BOTAPP: '🤖', SITE: '🌐', PRICING: '🧮', SEOGEO: '🔎', SEO: '🔎', MARKETING: '📣', CAD: '📐', AUTOCAD: '📐', DXF: '📐', PURCHASING: '🛒', ONBOARDING: '🚀', TASKSYSTEM: '✅' };
 
 // The marketing module (organic + paid posts) - a white megaphone on blue (Haim, 2026-11-19); by its
 // key, or its name if the key was typed differently.
@@ -78,7 +78,7 @@ export default function AppSwitcher() {
       </button>
 
       {isOpen && (
-        <div className="absolute right-0 mt-2 w-64 bg-white text-gray-800 rounded-xl shadow-lg border border-gray-200 p-3 z-40">
+        <div className="absolute right-0 mt-2 w-64 max-w-[calc(100vw-1rem)] max-h-[70vh] overflow-y-auto bg-white text-gray-800 rounded-xl shadow-lg border border-gray-200 p-3 z-40">
           {modules === null ? (
             <p className="text-xs text-gray-400 text-center py-4">טוען...</p>
           ) : modules.length === 0 ? (

@@ -23,13 +23,13 @@ export default function SettingsMenu({ user, canManageUsers, onLogout }) {
 
   // The list comes from the portal (where businesses are managed); see /switcher/tenants.
   useEffect(() => {
-    if (open && user?.is_super_admin) {
+    if (open && user) {
       api
         .getSwitcherTenants()
         .then((r) => setTenants(r.tenants))
         .catch(console.error);
     }
-  }, [open, user?.is_super_admin]);
+  }, [open, user?.id]);
 
   // Switching is a portal SSO login into the chosen business (creates it here if it's new).
   async function switchTenant(portalTenantId) {
@@ -92,7 +92,7 @@ export default function SettingsMenu({ user, canManageUsers, onLogout }) {
               יומן פעולות
             </button>
           )}
-          {user?.is_super_admin && (
+          {(user?.is_super_admin || tenants.length > 1) && (
             <>
               <div className="px-2.5 pt-1">
                 <label className="block text-xs text-gray-500 mb-1">מעבר בין עסקים</label>

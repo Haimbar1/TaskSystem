@@ -147,7 +147,7 @@ router.post('/switcher/token', async (req, res, next) => {
 // has already entered through the portal (plus pre-portal leftovers).
 router.get('/switcher/tenants', async (req, res, next) => {
   if (!req.user) return res.status(401).json({ error: 'Not authenticated' });
-  if (!req.user.is_super_admin) return res.status(403).json({ error: 'Super admins only' });
+  // not only super admins: the portal lists / checks only the businesses this person may open
   if (!process.env.SSO_SHARED_SECRET) return res.status(500).json({ error: 'sso-not-configured' });
   try {
     const { ok, status, data } = await callPortal('tenants', req.user.email.toLowerCase(), {
@@ -164,7 +164,7 @@ router.get('/switcher/tenants', async (req, res, next) => {
 // access), so a business that doesn't exist here yet gets created and linked by /sso like any other.
 router.post('/switcher/tenant', async (req, res, next) => {
   if (!req.user) return res.status(401).json({ error: 'Not authenticated' });
-  if (!req.user.is_super_admin) return res.status(403).json({ error: 'Super admins only' });
+  // not only super admins: the portal lists / checks only the businesses this person may open
   if (!process.env.SSO_SHARED_SECRET) return res.status(500).json({ error: 'sso-not-configured' });
   const portalTenantId = Number(req.body?.portalTenantId);
   if (!portalTenantId) return res.status(400).json({ error: 'missing-tenant' });

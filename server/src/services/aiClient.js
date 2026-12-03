@@ -17,18 +17,37 @@ export async function transcribe(tenantId, buffer, mime = 'audio/webm') {
     throw new MissingKeyError('בשדה OPENAI_API_KEY בפורטל (מזהים וחיבורים) הוכנס מפתח של Anthropic (מתחיל ב-sk-ant). לתמלול צריך מפתח של OpenAI (מתחיל ב-sk-), מ-platform.openai.com/api-keys');
   }
   const ext = /mp4|m4a|aac/.test(mime) ? 'm4a' : /mpeg|mp3/.test(mime) ? 'mp3' : /ogg/.test(mime) ? 'ogg' : /wav/.test(mime) ? 'wav' : 'webm';
-  const form = new FormData();
-  form.append('file', new Blob([buffer], { type: mime }), `recording.${ext}`);
-  form.append('model', TRANSCRIBE_MODEL);
-  form.append('language', 'he');
-  const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${key}` },
-    body: form,
-    signal: AbortSignal.timeout(280000),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`התמלול נכשל: ${data?.error?.message || res.status}`);
+  // OpenAI answers 5xx / 429 now and then (a 504 on a long recording): another try usually goes through.
+  // The whole thing stays under the function's 300s, so each try gets what is left (at most 150s).
+  const deadline = Date.now() + 270000;
+  let res;
+  let data = {};
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const form = new FormData();
+    form.append('file', new Blob([buffer], { type: mime }), `recording.${ext}`);
+    form.append('model', TRANSCRIBE_MODEL);
+    form.append('language', 'he');
+    try {
+      res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}` },
+        body: form,
+        signal: AbortSignal.timeout(Math.min(150000, Math.max(deadline - Date.now(), 5000))),
+      });
+      data = await res.json().catch(() => ({}));
+      if (res.ok || (res.status < 500 && res.status !== 429)) break;
+    } catch (err) {
+      res = null;
+      data = { error: { message: err?.name === 'TimeoutError' ? 'timeout' : err?.message } };
+    }
+    console.warn(`[transcribe] attempt ${attempt} failed:`, res?.status || data?.error?.message);
+    if (attempt === 3 || deadline - Date.now() < 30000) break;
+    await new Promise((r) => setTimeout(r, 3000 * attempt));
+  }
+  if (!res?.ok) {
+    const why = data?.error?.message || res?.status || 'timeout';
+    throw new Error(`התמלול נכשל: ${why}. ההקלטה נשמרה, אפשר ללחוץ שוב על "צור סיכום"`);
+  }
   return String(data.text || '').trim();
 }
 

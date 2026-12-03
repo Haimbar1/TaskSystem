@@ -10,7 +10,7 @@ const SUMMARY_MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5';
 export class MissingKeyError extends Error {}
 
 export async function transcribe(tenantId, buffer, mime = 'audio/webm') {
-  const key = await getVaultSecret(tenantId, 'OPENAI_API_KEY');
+  const key = await getVaultSecret(tenantId, 'OPENAI_API_KEY', { accept: (k) => k.startsWith('sk-') && !k.startsWith('sk-ant-') });
   if (!key) throw new MissingKeyError('חסר מפתח OPENAI_API_KEY בפורטל (מזהים וחיבורים) לתמלול');
   // a key of the other service pasted into this field: say so instead of OpenAI's error
   if (key.startsWith('sk-ant-')) {
@@ -38,7 +38,7 @@ const toIsoDate = (d) => d.toISOString().slice(0, 10);
 // action items only. Returns { title, summary, participants: [name], items: [{ title, description,
 // assignee_name|null, due_date|null }] }; whatever the speech doesn't say stays null.
 export async function analyze(tenantId, transcript, { kind, userNames = [], today = new Date(), hint = '' }) {
-  const key = await getVaultSecret(tenantId, 'ANTHROPIC_API_KEY');
+  const key = await getVaultSecret(tenantId, 'ANTHROPIC_API_KEY', { accept: (k) => k.startsWith('sk-ant-') });
   if (!key) throw new MissingKeyError('חסר מפתח ANTHROPIC_API_KEY בפורטל (מזהים וחיבורים) לסיכום');
   const weekday = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'][today.getDay()];
   const system = [

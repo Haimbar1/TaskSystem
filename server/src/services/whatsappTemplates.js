@@ -159,3 +159,32 @@ export async function templateFor(tenantId, eventType) {
         : [`[${t.name}]`, ...params].join('\n'),
   };
 }
+
+// The Meta template the meeting summary goes out on (its body and four variables are fixed in
+// services/meetings.js): the business's own name / language, else MEETING_TEMPLATE_NAME, else the default.
+export const DEFAULT_MEETING_TEMPLATE = { name: process.env.MEETING_TEMPLATE_NAME || 'meeting_summary', language: 'he' };
+
+let meetingColumnReady = false;
+export async function getMeetingTemplate(tenantId) {
+  if (!meetingColumnReady) {
+    await pool.query('ALTER TABLE tenants ADD COLUMN IF NOT EXISTS meeting_template JSONB');
+    meetingColumnReady = true;
+  }
+  const { rows } = await pool.query('SELECT meeting_template FROM tenants WHERE id = $1', [tenantId]);
+  const t = rows[0]?.meeting_template;
+  return { name: t?.name || DEFAULT_MEETING_TEMPLATE.name, language: t?.language || DEFAULT_MEETING_TEMPLATE.language, isDefault: !t?.name };
+}
+
+// null for name = back to the default. Returns an error message, or null.
+export async function setMeetingTemplate(tenantId, { name, language }) {
+  await getMeetingTemplate(tenantId);
+  name = String(name || '').trim();
+  language = String(language || '').trim();
+  if (name && !/^[a-z0-9_]+$/.test(name)) return 'שם התבנית יכול להכיל רק אותיות לועזיות קטנות, ספרות ו-_';
+  if (name && !/^[A-Za-z_]{2,10}$/.test(language)) return 'קוד השפה לא תקין (למשל he או en_US)';
+  await pool.query('UPDATE tenants SET meeting_template = $1 WHERE id = $2', [
+    name ? JSON.stringify({ name, language }) : null,
+    tenantId,
+  ]);
+  return null;
+}

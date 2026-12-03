@@ -17,6 +17,8 @@ import {
   DEFAULT_TEMPLATES,
   getTemplateSettings,
   setTemplateSettings,
+  getMeetingTemplate,
+  setMeetingTemplate,
 } from '../services/whatsappTemplates.js';
 import { getStatuses, setStatuses, STATUS_COLORS, DEFAULT_STATUSES } from '../services/taskStatuses.js';
 import { recordAction, listActions } from '../services/auditLog.js';
@@ -393,6 +395,18 @@ router.get('/whatsapp-templates', requireAuth, requireTenant, requireSuperAdmin,
     // the saved WABA ID names a WABA the sending number isn't in
     waba_mismatch: Boolean(phoneWaba && values.whatsapp_waba_id && phoneWaba !== values.whatsapp_waba_id),
   });
+});
+
+// The template the meeting summary goes out on (a fixed text with four variables: name, title, summary, link).
+router.get('/meeting-template', requireAuth, requireTenant, requireSuperAdmin, async (req, res) => {
+  res.json(await getMeetingTemplate(req.tenantId));
+});
+router.put('/meeting-template', requireAuth, requireTenant, requireSuperAdmin, async (req, res) => {
+  const error = await setMeetingTemplate(req.tenantId, req.body || {});
+  if (error) return res.status(400).json({ error });
+  const t = await getMeetingTemplate(req.tenantId);
+  await recordAction(req, { action: 'settings_changed', details: `תבנית סיכום ישיבה: ${t.name} (${t.language})` });
+  res.json(t);
 });
 
 router.put('/whatsapp-templates', requireAuth, requireTenant, requireSuperAdmin, async (req, res) => {

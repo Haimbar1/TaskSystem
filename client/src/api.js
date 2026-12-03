@@ -150,6 +150,8 @@ export const api = {
   setWhatsAppAnyHour: (anyHour) =>
     request('/api/tenants/overdue-check', { method: 'PUT', body: JSON.stringify({ any_hour: anyHour }) }),
   runOverdueCheck: () => request('/api/tenants/overdue-check/run', { method: 'POST' }),
+  getMeetingTemplate: () => request('/api/tenants/meeting-template'),
+  updateMeetingTemplate: (data) => request('/api/tenants/meeting-template', { method: 'PUT', body: JSON.stringify(data) }),
   getWhatsAppTemplates: () => request('/api/tenants/whatsapp-templates'),
   updateWhatsAppTemplates: (settings) =>
     request('/api/tenants/whatsapp-templates', { method: 'PUT', body: JSON.stringify({ settings }) }),

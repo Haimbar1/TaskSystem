@@ -3,6 +3,7 @@ import { api } from '../api.js';
 import { useAppContext } from '../context/AppContext.jsx';
 import CloseSettingsButton from '../components/CloseSettingsButton.jsx';
 import WhatsAppTemplatesSettings from '../components/WhatsAppTemplatesSettings.jsx';
+import MeetingTemplateSettings from '../components/MeetingTemplateSettings.jsx';
 import OverdueCheckSettings from '../components/OverdueCheckSettings.jsx';
 
 // Where a value the business sends with comes from (server/src/tenantSecrets.js): the server's
@@ -328,6 +329,7 @@ export default function WhatsAppSettingsView() {
       )}
 
       {canEdit && <WhatsAppTemplatesSettings key={templatesKey} />}
+      {canEdit && <MeetingTemplateSettings />}
 
       {/* Where n8n forwards Meta's delivery statuses (server/src/routes/whatsappWebhookRoutes.js). */}
       {canEdit && forwardUrl && (

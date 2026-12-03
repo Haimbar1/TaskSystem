@@ -3,6 +3,7 @@ import { whatsappCredentials } from '../tenantSecrets.js';
 import { GRAPH_API_URL, toWhatsAppNumber } from './whatsapp.js';
 import { recordMessage } from './whatsappLog.js';
 import { inSendWindowFor, nextSendTime, formatSendTime } from './sendWindow.js';
+import { getMeetingTemplate } from './whatsappTemplates.js';
 import { messageLink, defaultMessageLink } from './messageLink.js';
 
 // Same as migrations/012_meetings.sql (keep in sync), inlined so a serverless deploy creates the
@@ -171,8 +172,8 @@ export function executiveSummary(summary) {
   return (m?.[1] || summary || '').trim();
 }
 const TEMPLATE = {
-  name: process.env.MEETING_TEMPLATE_NAME || 'meeting_summary',
-  language: 'he',
+  // name / language: the business's own (the "הגדרות וואטסאפ" screen), see getMeetingTemplate
+
   // {{1}} שלום, {{2}} כותרת הישיבה, {{3}} סיכום בשורה אחת, {{4}} קישור לסיכום המלא
   body: 'שלום {{1}},\nסיכום הישיבה *{{2}}*:\n{{3}}\nהסיכום המלא ונקודות לביצוע:\n{{4}}',
 };
@@ -181,6 +182,7 @@ const TEMPLATE = {
 // for a guest), through the approved `meeting_summary` template, and logs each message.
 // Returns { held?, sendAt?, results: [{ name, ok, error? }] }; { error } when WhatsApp isn't set up.
 export async function sendMeetingSummary(tenantId, meeting) {
+  const tpl = await getMeetingTemplate(tenantId);
   const { values } = await whatsappCredentials(tenantId);
   const accessToken = values.whatsapp_access_token;
   const phoneNumberId = values.whatsapp_phone_number_id;
@@ -200,7 +202,7 @@ export async function sendMeetingSummary(tenantId, meeting) {
     const u = p.user_id ? byId.get(p.user_id) : null;
     const name = u?.name || p.name;
     const phone = u?.phone || p.phone;
-    const logBase = { tenantId, taskTitle: meeting.title, userId: u?.id, recipientName: name, eventType: 'meeting_summary', templateName: TEMPLATE.name };
+    const logBase = { tenantId, taskTitle: meeting.title, userId: u?.id, recipientName: name, eventType: 'meeting_summary', templateName: tpl.name };
     if (!phone) {
       await recordMessage({ ...logBase, status: 'skipped', error: 'אין מספר טלפון' });
       results.push({ name, ok: false, error: 'אין מספר טלפון' });
@@ -219,8 +221,8 @@ export async function sendMeetingSummary(tenantId, meeting) {
           to,
           type: 'template',
           template: {
-            name: TEMPLATE.name,
-            language: { code: TEMPLATE.language },
+            name: tpl.name,
+            language: { code: tpl.language },
             components: [{ type: 'body', parameters: params.map((text) => ({ type: 'text', text })) }],
           },
         }),

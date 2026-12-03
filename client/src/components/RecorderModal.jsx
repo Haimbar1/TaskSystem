@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAppContext } from '../context/AppContext.jsx';
 import ActionItemsEditor from './ActionItemsEditor.jsx';
+import { splitAudioFile, MAX_SINGLE } from '../lib/audioSplit.js';
 
 // Record → questions → analysis → review.
 //  1. record (MediaRecorder; the audio is kept in memory until it's uploaded)
@@ -13,7 +14,8 @@ import ActionItemsEditor from './ActionItemsEditor.jsx';
 //  4. upload in pieces (a request is capped at ~4.5MB) and analyze
 //  5. voice note: review the proposed tasks and create them; meeting: open the meeting page
 const CHUNK = 3 * 1024 * 1024;
-const MAX_FILE = 25 * 1024 * 1024; // the transcription service's limit
+// a recording is cut into pieces of this many seconds, each transcribed in a request of its own
+const SEG_SECONDS = 600;
 const fmt = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
 export default function RecorderModal({ onClose, initialKind = null }) {
@@ -40,13 +42,18 @@ export default function RecorderModal({ onClose, initialKind = null }) {
   const chunks = useRef([]);
   const stream = useRef(null);
   const timer = useRef(null);
-  const blobRef = useRef(null);
+  const mimeRef = useRef('');
+  const finishing = useRef(false);
+  const pieceSecs = useRef(0);
+  const pieces = useRef([]); // the recording's pieces (Blobs), in order
   const fileInput = useRef(null);
-  const uploaded = useRef(null); // upload id once the recording is on the server: a retry doesn't send it again
+  const uploaded = useRef([]); // per piece: its upload id once it is on the server (a retry doesn't send it again)
+  const [progress, setProgress] = useState('');
 
   useEffect(() => {
     api.getUsers().then(setUsers).catch(() => {});
     return () => {
+      finishing.current = true; // the stopping tracks must not start another piece
       clearInterval(timer.current);
       stream.current?.getTracks().forEach((t) => t.stop());
     };
@@ -62,20 +69,43 @@ export default function RecorderModal({ onClose, initialKind = null }) {
     }
     const mimeType = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].find((t) => window.MediaRecorder?.isTypeSupported?.(t));
     if (!window.MediaRecorder) return setError('הדפדפן לא תומך בהקלטה');
-    // a low bitrate keeps an hour of speech around 10MB
-    recorder.current = new MediaRecorder(stream.current, { ...(mimeType && { mimeType }), audioBitsPerSecond: 24000 });
-    chunks.current = [];
-    recorder.current.ondataavailable = (e) => e.data.size && chunks.current.push(e.data);
-    recorder.current.onstop = () => {
-      uploaded.current = null;
-      blobRef.current = new Blob(chunks.current, { type: recorder.current.mimeType || 'audio/webm' });
-      stream.current.getTracks().forEach((t) => t.stop());
-      setStep('questions');
-    };
-    recorder.current.start(10000);
+    mimeRef.current = mimeType;
+    pieces.current = [];
+    uploaded.current = [];
+    finishing.current = false;
+    startPiece();
     setSeconds(0);
-    timer.current = setInterval(() => setSeconds((s) => s + 1), 1000);
+    startTimer();
     setRecState('recording');
+  }
+  function startTimer() {
+    pieceSecs.current = 0;
+    timer.current = setInterval(() => {
+      setSeconds((n) => n + 1);
+      if (++pieceSecs.current >= SEG_SECONDS) {
+        pieceSecs.current = 0;
+        recorder.current.stop(); // its onstop starts the next piece
+      }
+    }, 1000);
+  }
+  // One MediaRecorder per piece: each is a complete file of its own (a webm cut in the middle can't be
+  // played). A new one starts right after the last stops, every SEG_SECONDS and at the end.
+  function startPiece() {
+    // a low bitrate keeps an hour of speech around 10MB
+    const r = new MediaRecorder(stream.current, { ...(mimeRef.current && { mimeType: mimeRef.current }), audioBitsPerSecond: 24000 });
+    const got = [];
+    r.ondataavailable = (e) => e.data.size && got.push(e.data);
+    r.onstop = () => {
+      if (got.length) pieces.current.push(new Blob(got, { type: r.mimeType || 'audio/webm' }));
+      if (finishing.current) {
+        stream.current.getTracks().forEach((t) => t.stop());
+        setStep('questions');
+      } else {
+        startPiece();
+      }
+    };
+    r.start(10000);
+    recorder.current = r;
   }
   function pause() {
     recorder.current.pause();
@@ -84,23 +114,27 @@ export default function RecorderModal({ onClose, initialKind = null }) {
   }
   function resume() {
     recorder.current.resume();
-    timer.current = setInterval(() => setSeconds((s) => s + 1), 1000);
+    startTimer();
     setRecState('recording');
   }
   function stop() {
     clearInterval(timer.current);
+    finishing.current = true;
     recorder.current.stop();
     setRecState('idle');
   }
 
-  function pickFile(e) {
+  async function pickFile(e) {
     const f = e.target.files?.[0];
     e.target.value = '';
     if (!f) return;
     setError('');
-    if (f.size > MAX_FILE) return setError('הקובץ גדול מ-25MB. אפשר לדחוס אותו או לחתוך אותו לחלקים.');
-    uploaded.current = null;
-    blobRef.current = f.type ? f : new Blob([f], { type: 'audio/mp4' });
+    const parts = await splitAudioFile(f.type ? f : new File([f], f.name, { type: 'audio/mp4' }));
+    if (parts.some((p) => p.size > MAX_SINGLE)) {
+      return setError('הקובץ גדול מדי ואי אפשר לפצל אותו בדפדפן (רק mp3 ו-wav מתפצלים). אפשר להמיר אותו ל-mp3 או לחתוך אותו לחלקים של פחות מ-24MB.');
+    }
+    pieces.current = parts;
+    uploaded.current = [];
     setSeconds(0);
     setStep('questions');
   }
@@ -109,17 +143,25 @@ export default function RecorderModal({ onClose, initialKind = null }) {
     setError('');
     setStep('working');
     try {
-      const blob = blobRef.current;
-      // the server keeps the audio (then the transcript) until a summary is made, so after a failure
-      // "צור סיכום" again goes straight on, with no new upload and no new transcription
-      let uploadId = uploaded.current;
-      if (!uploadId) {
-        uploadId = crypto.randomUUID();
-        for (let i = 0, off = 0; off < blob.size; i++, off += CHUNK) {
-          await api.uploadMeetingAudio(uploadId, i, blob.slice(off, off + CHUNK));
+      // The server keeps each piece's audio (then its transcript) until the summary is made, so after a
+      // failure "צור סיכום" again goes on from where it stopped: no new upload, no new transcription.
+      const ids = [];
+      for (let n = 0; n < pieces.current.length; n++) {
+        const blob = pieces.current[n];
+        const label = pieces.current.length > 1 ? ` (קטע ${n + 1} מתוך ${pieces.current.length})` : '';
+        if (!uploaded.current[n]) {
+          setProgress(`מעלה${label}…`);
+          const id = crypto.randomUUID();
+          for (let i = 0, off = 0; off < blob.size; i++, off += CHUNK) {
+            await api.uploadMeetingAudio(id, i, blob.slice(off, off + CHUNK));
+          }
+          uploaded.current[n] = id;
         }
-        uploaded.current = uploadId;
+        setProgress(`מתמלל${label}…`);
+        await api.transcribeRecording({ upload_id: uploaded.current[n], mime: blob.type });
+        ids.push(uploaded.current[n]);
       }
+      setProgress('מסכם…');
       const participants =
         kind === 'meeting'
           ? [
@@ -127,7 +169,7 @@ export default function RecorderModal({ onClose, initialKind = null }) {
               ...guests.filter((g) => g.name.trim()),
             ]
           : [];
-      const r = await api.analyzeRecording({ upload_id: uploadId, mime: blob.type, kind, title, hint, participants, no_tasks: kind === 'meeting' && noTasks });
+      const r = await api.analyzeRecording({ upload_ids: ids, mime: pieces.current[0]?.type, kind, title, hint, participants, no_tasks: kind === 'meeting' && noTasks });
       if (kind === 'meeting') {
         bumpRefresh();
         onClose();
@@ -303,7 +345,7 @@ export default function RecorderModal({ onClose, initialKind = null }) {
           {step === 'working' && (
             <div className="text-center py-8 text-gray-600">
               <div className="animate-pulse text-2xl mb-2">⏳</div>
-              מעלה, מתמלל ומסכם... זה יכול לקחת כמה דקות להקלטה ארוכה. אל תסגרו את החלון.
+              {progress || 'מעלה…'} זה יכול לקחת כמה דקות להקלטה ארוכה. אל תסגרו את החלון.
             </div>
           )}
 

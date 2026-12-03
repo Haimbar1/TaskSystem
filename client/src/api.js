@@ -128,6 +128,7 @@ export const api = {
       headers: { 'Content-Type': 'application/octet-stream' },
       body: blob,
     }),
+  transcribeRecording: (data) => request('/api/meetings/transcribe', { method: 'POST', body: JSON.stringify(data) }),
   analyzeRecording: (data) =>
     request('/api/meetings/analyze', { method: 'POST', body: JSON.stringify({ created_by: getActingUserId() || undefined, ...data }) }),
   createTasksFromItems: (data) =>

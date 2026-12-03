@@ -27,23 +27,49 @@ router.put('/audio/:uploadId/:idx', express.raw({ type: 'application/octet-strea
   res.json({ ok: true });
 });
 
+// One piece of a long recording (the browser cuts it into pieces of about 10 minutes): transcribed in
+// a request of its own, so an hour doesn't have to fit in one. The transcript is kept for /analyze.
+router.post('/transcribe', async (req, res) => {
+  const { upload_id, mime } = req.body || {};
+  if (!isUuid(upload_id)) return res.status(400).json({ error: 'בקשה לא תקינה' });
+  try {
+    if (!(await getTranscript(req.tenantId, upload_id))) {
+      const audio = await readAudio(req.tenantId, upload_id);
+      if (!audio) return res.status(400).json({ error: 'ההקלטה לא הועלתה' });
+      // a piece with no speech (silence) just stays empty
+      await saveTranscript(req.tenantId, upload_id, (await transcribe(req.tenantId, audio, mime)) || ' ');
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('POST /api/meetings/transcribe failed:', err);
+    res.status(err instanceof MissingKeyError ? 424 : 500).json({ error: err.message });
+  }
+});
+
 // After the recording and the questions: transcribes and analyzes it.
 //  kind 'meeting' → saved as a meeting (with participants and action items) and returned;
 //  kind 'tasks'   → a voice note: nothing is saved here, the proposed tasks are returned for review.
 // body: { upload_id, mime, kind, title?, hint?, participants?: [{ user_id?, name, phone? }] }
 router.post('/analyze', async (req, res) => {
-  const { upload_id, mime, kind, title, hint, participants = [], no_tasks } = req.body || {};
-  if (!isUuid(upload_id) || !['meeting', 'tasks'].includes(kind)) return res.status(400).json({ error: 'בקשה לא תקינה' });
+  const { upload_id, upload_ids, mime, kind, title, hint, participants = [], no_tasks } = req.body || {};
+  // one recording, or the pieces of a long one in order
+  const ids = Array.isArray(upload_ids) && upload_ids.length ? upload_ids : [upload_id];
+  if (!ids.every(isUuid) || !['meeting', 'tasks'].includes(kind)) return res.status(400).json({ error: 'בקשה לא תקינה' });
   try {
-    // a retry after a failed summary starts from the saved transcript, not from the audio
-    let transcript = await getTranscript(req.tenantId, upload_id);
-    if (!transcript) {
-      const audio = await readAudio(req.tenantId, upload_id);
-      if (!audio) return res.status(400).json({ error: 'ההקלטה לא הועלתה' });
-      transcript = await transcribe(req.tenantId, audio, mime);
-      if (!transcript) return res.status(422).json({ error: 'לא זוהה דיבור בהקלטה' });
-      await saveTranscript(req.tenantId, upload_id, transcript);
+    // a retry after a failed summary starts from the saved transcripts, not from the audio
+    const parts = [];
+    for (const id of ids) {
+      let t = await getTranscript(req.tenantId, id);
+      if (!t) {
+        const audio = await readAudio(req.tenantId, id);
+        if (!audio) return res.status(400).json({ error: 'ההקלטה לא הועלתה' });
+        t = (await transcribe(req.tenantId, audio, mime)) || ' ';
+        await saveTranscript(req.tenantId, id, t);
+      }
+      parts.push(t.trim());
     }
+    const transcript = parts.filter(Boolean).join('\n\n');
+    if (!transcript) return res.status(422).json({ error: 'לא זוהה דיבור בהקלטה' });
     const { rows: users } = await pool.query(
       "SELECT id, name, phone FROM users WHERE tenant_id = $1 AND email IS DISTINCT FROM 'embed@service.local'",
       [req.tenantId]
@@ -54,7 +80,7 @@ router.post('/analyze', async (req, res) => {
       return { title: i.title, description: i.description, assignee_user_id: u?.id || null, due_date: i.due_date };
     });
     if (kind === 'tasks') {
-      await finishUpload(req.tenantId, upload_id);
+      for (const id of ids) await finishUpload(req.tenantId, id);
       return res.json({ kind, transcript, summary: found.summary, items });
     }
 
@@ -84,7 +110,7 @@ router.post('/analyze', async (req, res) => {
     } finally {
       client.release();
     }
-    await finishUpload(req.tenantId, upload_id);
+    for (const id of ids) await finishUpload(req.tenantId, id);
     res.status(201).json({ kind, meeting: await getMeeting(req.tenantId, id) });
   } catch (err) {
     console.error('POST /api/meetings/analyze failed:', err);

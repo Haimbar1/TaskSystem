@@ -16,6 +16,17 @@ export default function MeetingsView() {
     api.getMeetings().then(setMeetings).catch((e) => setError(e.message));
   }, [refreshKey]);
 
+  async function remove(m) {
+    if (!window.confirm(`למחוק את הפגישה "${m.title || 'ישיבה'}"? משימות שנוצרו ממנה יישארו.`)) return;
+    setError('');
+    try {
+      await api.deleteMeeting(m.id);
+      setMeetings((list) => list.filter((x) => x.id !== m.id));
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
   return (
     <PageFrame
       title="פגישות"
@@ -30,7 +41,8 @@ export default function MeetingsView() {
       {meetings && !meetings.length && <p className="text-sm text-gray-500 p-4">עוד אין פגישות. הקליטו ישיבה וסמנו אותה כ"ישיבה".</p>}
       <div className="divide-y">
         {(meetings || []).map((m) => (
-          <Link key={m.id} to={`/meetings/${m.id}`} className="flex flex-wrap items-center justify-between gap-2 px-2 py-3 hover:bg-gray-50">
+          <div key={m.id} className="flex items-center hover:bg-gray-50">
+          <Link to={`/meetings/${m.id}`} className="flex-1 flex flex-wrap items-center justify-between gap-2 px-2 py-3 min-w-0">
             <div>
               <div className="font-medium text-gray-800">{m.title || 'ישיבה'}</div>
               <div className="text-xs text-gray-500">
@@ -42,6 +54,16 @@ export default function MeetingsView() {
               <span className={m.summary_sent_at ? 'text-emerald-700' : 'text-gray-400'}>{m.summary_sent_at ? '✓ נשלח בוואטסאפ' : 'לא נשלח'}</span>
             </div>
           </Link>
+          <button
+            type="button"
+            title="מחק פגישה"
+            aria-label="מחק פגישה"
+            onClick={() => remove(m)}
+            className="px-3 py-2 text-lg text-gray-400 hover:text-red-600"
+          >
+            🗑
+          </button>
+          </div>
         ))}
       </div>
       {recording && <RecorderModal onClose={() => setRecording(false)} />}

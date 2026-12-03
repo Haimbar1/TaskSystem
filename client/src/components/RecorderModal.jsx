@@ -27,6 +27,7 @@ export default function RecorderModal({ onClose, initialKind = null }) {
   const [users, setUsers] = useState([]);
   const [title, setTitle] = useState('');
   const [hint, setHint] = useState('');
+  const [noTasks, setNoTasks] = useState(false); // a meeting: the summary only, no action items
   const [picked, setPicked] = useState([]); // user ids
   const [guests, setGuests] = useState([]); // { name, phone }
   const [defaultAssignee, setDefaultAssignee] = useState('');
@@ -126,7 +127,7 @@ export default function RecorderModal({ onClose, initialKind = null }) {
               ...guests.filter((g) => g.name.trim()),
             ]
           : [];
-      const r = await api.analyzeRecording({ upload_id: uploadId, mime: blob.type, kind, title, hint, participants });
+      const r = await api.analyzeRecording({ upload_id: uploadId, mime: blob.type, kind, title, hint, participants, no_tasks: kind === 'meeting' && noTasks });
       if (kind === 'meeting') {
         bumpRefresh();
         onClose();
@@ -153,7 +154,7 @@ export default function RecorderModal({ onClose, initialKind = null }) {
     setBusy(true);
     setError('');
     try {
-      const r = await api.createTasksFromItems({ items: items.filter((i) => i.title.trim()) });
+      const r = await api.createTasksFromItems({ items: items.filter((i) => !i.skip && i.title.trim()) });
       bumpRefresh();
       setResult(`נוצרו ${r.created} משימות${r.failed.length ? `, ${r.failed.length} נכשלו` : ''}`);
       setStep('done');
@@ -240,6 +241,10 @@ export default function RecorderModal({ onClose, initialKind = null }) {
                     <span className="text-gray-700">שם הישיבה (אפשר להשאיר ריק, יוצע אוטומטית)</span>
                     <input value={title} onChange={(e) => setTitle(e.target.value)} className="mt-1 w-full border rounded px-2 py-1.5" />
                   </label>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={noTasks} onChange={(e) => setNoTasks(e.target.checked)} />
+                    <span className="text-gray-700">סיכום ותמלול בלבד, בלי משימות</span>
+                  </label>
                   <div className="text-sm">
                     <div className="text-gray-700 mb-1">מי השתתף? (יקבלו את הסיכום בוואטסאפ)</div>
                     <div className="max-h-40 overflow-y-auto border rounded p-2 grid grid-cols-2 gap-1">
@@ -309,8 +314,8 @@ export default function RecorderModal({ onClose, initialKind = null }) {
               <p className="text-xs text-gray-500">שדות מסומנים בצהוב לא זוהו בהקלטה — השלימו אותם, או השאירו ריקים ותשלימו במשימה.</p>
               <ActionItemsEditor items={items} users={users} onChange={setItems} disabled={busy} />
               <div className="flex justify-end">
-                <button disabled={busy || !items.some((i) => i.title.trim())} onClick={createTasks} className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-medium">
-                  {busy ? 'יוצר...' : `צור ${items.filter((i) => i.title.trim()).length} משימות`}
+                <button disabled={busy || !items.some((i) => !i.skip && i.title.trim())} onClick={createTasks} className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-medium">
+                  {busy ? 'יוצר...' : `צור ${items.filter((i) => !i.skip && i.title.trim()).length} משימות`}
                 </button>
               </div>
             </div>

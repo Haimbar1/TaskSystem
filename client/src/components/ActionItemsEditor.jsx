@@ -1,6 +1,6 @@
 // The action items of a meeting / voice note: title, assignee and due date per row. What the
 // recording didn't say (no assignee, no date) is highlighted so the person fills it in before the
-// tasks are created.
+// tasks are created. A checkbox per row (it.skip, kept only here) leaves that point out of the tasks.
 export default function ActionItemsEditor({ items, users, onChange, disabled = false }) {
   const set = (i, patch) => onChange(items.map((it, j) => (j === i ? { ...it, ...patch } : it)));
   const remove = (i) => onChange(items.filter((_, j) => j !== i));
@@ -10,8 +10,18 @@ export default function ActionItemsEditor({ items, users, onChange, disabled = f
       {items.map((it, i) => {
         const locked = disabled || Boolean(it.task_id);
         return (
-          <div key={it.id || i} className="border rounded-lg p-2 bg-white space-y-2">
-            <div className="flex gap-2">
+          <div key={it.id || i} className={`border rounded-lg p-2 bg-white space-y-2 ${it.skip ? 'opacity-50' : ''}`}>
+            <div className="flex gap-2 items-center">
+              {!it.task_id && (
+                <input
+                  type="checkbox"
+                  checked={!it.skip}
+                  disabled={disabled}
+                  onChange={(e) => set(i, { skip: !e.target.checked })}
+                  title="כלול ביצירת המשימות"
+                  className="w-4 h-4"
+                />
+              )}
               <input
                 value={it.title}
                 disabled={locked}

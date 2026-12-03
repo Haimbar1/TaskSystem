@@ -48,7 +48,7 @@ export default function MeetingDetailView() {
   if (error && !m) return <div className="p-4 text-red-700">{error}</div>;
   if (!m) return null;
   const guests = m.participants.filter((p) => !p.user_id);
-  const pending = m.items.filter((i) => !i.task_id && i.title.trim());
+  const pending = m.items.filter((i) => !i.task_id && !i.skip && i.title.trim());
 
   return (
     <PageFrame
@@ -102,9 +102,11 @@ export default function MeetingDetailView() {
             disabled={busy || !pending.length}
             onClick={() =>
               run(async () => {
+                // the unchecked points stay in the meeting but don't become tasks (saving gives them new ids: matched by title)
+                const skipped = new Set(m.items.filter((i) => i.skip).map((i) => i.title.trim()));
                 await save();
                 const cur = await api.getMeeting(id);
-                const r = await api.createTasksFromItems({ meeting_id: id, items: cur.items.filter((i) => !i.task_id) });
+                const r = await api.createTasksFromItems({ meeting_id: id, items: cur.items.filter((i) => !i.task_id && !skipped.has(i.title.trim())) });
                 bumpRefresh();
                 load(await api.getMeeting(id));
                 setMsg(`נוצרו ${r.created} משימות${r.failed.length ? `, ${r.failed.length} נכשלו` : ''}`);

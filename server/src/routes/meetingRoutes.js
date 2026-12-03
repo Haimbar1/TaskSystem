@@ -32,7 +32,7 @@ router.put('/audio/:uploadId/:idx', express.raw({ type: 'application/octet-strea
 //  kind 'tasks'   → a voice note: nothing is saved here, the proposed tasks are returned for review.
 // body: { upload_id, mime, kind, title?, hint?, participants?: [{ user_id?, name, phone? }] }
 router.post('/analyze', async (req, res) => {
-  const { upload_id, mime, kind, title, hint, participants = [] } = req.body || {};
+  const { upload_id, mime, kind, title, hint, participants = [], no_tasks } = req.body || {};
   if (!isUuid(upload_id) || !['meeting', 'tasks'].includes(kind)) return res.status(400).json({ error: 'בקשה לא תקינה' });
   try {
     // a retry after a failed summary starts from the saved transcript, not from the audio
@@ -48,8 +48,8 @@ router.post('/analyze', async (req, res) => {
       "SELECT id, name, phone FROM users WHERE tenant_id = $1 AND email IS DISTINCT FROM 'embed@service.local'",
       [req.tenantId]
     );
-    const found = await analyze(req.tenantId, transcript, { kind, userNames: users.map((u) => u.name), hint });
-    const items = found.items.map((i) => {
+    const found = await analyze(req.tenantId, transcript, { kind, userNames: users.map((u) => u.name), hint, noTasks: kind === 'meeting' && !!no_tasks });
+    const items = (kind === 'meeting' && no_tasks ? [] : found.items).map((i) => {
       const u = matchUser(i.assignee_name, users);
       return { title: i.title, description: i.description, assignee_user_id: u?.id || null, due_date: i.due_date };
     });

@@ -37,7 +37,7 @@ const toIsoDate = (d) => d.toISOString().slice(0, 10);
 // kind 'meeting': title, summary, participants and action items. kind 'tasks' (a voice note): the
 // action items only. Returns { title, summary, participants: [name], items: [{ title, description,
 // assignee_name|null, due_date|null }] }; whatever the speech doesn't say stays null.
-export async function analyze(tenantId, transcript, { kind, userNames = [], today = new Date(), hint = '' }) {
+export async function analyze(tenantId, transcript, { kind, userNames = [], today = new Date(), hint = '', noTasks = false }) {
   const key = await getVaultSecret(tenantId, 'ANTHROPIC_API_KEY', { accept: (k) => k.startsWith('sk-ant-') });
   if (!key) throw new MissingKeyError('חסר מפתח ANTHROPIC_API_KEY בפורטל (מזהים וחיבורים) לסיכום');
   const weekday = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'][today.getDay()];
@@ -50,8 +50,11 @@ export async function analyze(tenantId, transcript, { kind, userNames = [], toda
     'החזר JSON בלבד, בלי טקסט נוסף, במבנה:',
     '{"title": string, "summary": string, "participants": [string], "items": [{"title": string, "description": string, "assignee_name": string|null, "due_date": string|null}]}',
     kind === 'meeting'
-      ? 'summary: סיכום תמציתי של הישיבה (עד כ-8 שורות) כולל החלטות. items: כל הנקודות לביצוע ולמעקב.'
-      : 'summary: משפט אחד. items: כל מה שצריך לעשות לפי ההודעה, כל דבר בנפרד.',
+      ? 'summary: סיכום תמציתי של הישיבה (עד כ-8 שורות) כולל החלטות. ' +
+        (noTasks
+          ? 'items: החזר מערך ריק [].'
+          : 'items: רק המשימות העיקריות שהוחלט עליהן או הוטלו במפורש. בדרך כלל 3 עד 6, לכל היותר 7. אחד פעולות קשורות למשימה אחת, ואל תכלול דיונים, רעיונות כלליים או דברים קטנים.')
+      : 'summary: משפט אחד. items: מה שצריך לעשות לפי ההודעה. אחד פעולות קשורות, ואל תפצל למשימות זעירות.',
   ].filter(Boolean).join('\n');
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',

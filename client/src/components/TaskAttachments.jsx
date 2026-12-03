@@ -57,30 +57,44 @@ async function makeThumb(file) {
 // Uploads one file, and for an image its thumbnail too (a failed thumbnail only means the table
 // loads the full image instead).
 export async function uploadAttachment(taskId, file) {
-  let saved;
-  if (file.size <= PART) {
-    saved = await api.addTaskAttachment(taskId, file);
-  } else {
-    const parts = Math.ceil(file.size / PART);
-    const { id } = await api.beginLargeAttachment(taskId, file, parts);
-    for (let i = 0; i < parts; i++) {
-      // a flaky connection gets a couple of retries per part
-      for (let attempt = 0; ; attempt++) {
-        try {
-          await api.addTaskAttachmentPart(taskId, id, i, file.slice(i * PART, (i + 1) * PART));
-          break;
-        } catch (err) {
-          if (attempt >= 2) throw err;
+  // Progress goes out as a window event (UploadToast shows it wherever the person is — also after the
+  // task window has closed and the files of a new task are still going up).
+  const key = crypto.randomUUID();
+  const report = (state, pct = 0, error = '') =>
+    window.dispatchEvent(new CustomEvent('upload-progress', { detail: { key, name: file.name, size: file.size, state, pct, error } }));
+  report('uploading', 0);
+  try {
+    let saved;
+    if (file.size <= PART) {
+      saved = await api.addTaskAttachment(taskId, file);
+    } else {
+      const parts = Math.ceil(file.size / PART);
+      const { id } = await api.beginLargeAttachment(taskId, file, parts);
+      for (let i = 0; i < parts; i++) {
+        // a flaky connection gets a couple of retries per part
+        for (let attempt = 0; ; attempt++) {
+          try {
+            await api.addTaskAttachmentPart(taskId, id, i, file.slice(i * PART, (i + 1) * PART));
+            break;
+          } catch (err) {
+            if (attempt >= 2) throw new Error(`חלק ${i + 1} מתוך ${parts} נכשל: ${err.message}`);
+          }
         }
+        report('uploading', Math.round(((i + 1) / parts) * 100));
       }
+      saved = await api.completeLargeAttachment(taskId, id);
     }
-    saved = await api.completeLargeAttachment(taskId, id);
+    if (isImage(saved)) {
+      const thumb = await makeThumb(file);
+      if (thumb) await api.setTaskAttachmentThumb(taskId, saved.id, thumb).catch(console.error);
+    }
+    report('done', 100);
+    return saved;
+  } catch (err) {
+    console.error('upload failed', file.name, err);
+    report('error', 0, err.message || 'שגיאה לא ידועה');
+    throw err;
   }
-  if (isImage(saved)) {
-    const thumb = await makeThumb(file);
-    if (thumb) await api.setTaskAttachmentThumb(taskId, saved.id, thumb).catch(console.error);
-  }
-  return saved;
 }
 
 // An image open large on a dark background; Esc or a click outside closes it.
@@ -395,7 +409,7 @@ export default function TaskAttachments({ taskId, pending, onPendingChange, onCh
           }}
         />
       </div>
-      {error && <p className="text-red-600 text-sm mt-1">{error}</p>}
+      {error && <p role="alert" className="text-red-700 text-sm mt-2 bg-red-50 border border-red-300 rounded p-2">⚠️ {error}</p>}
 
       {preview && urls[preview.id] && (
         <ImageLightbox url={urls[preview.id]} name={preview.file_name} onClose={() => setPreview(null)} />

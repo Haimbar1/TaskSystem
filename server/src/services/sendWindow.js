@@ -45,7 +45,14 @@ export function isRestDay(date = new Date()) {
   return month === 'Iyar' && isIndependenceDay(d, weekday);
 }
 
+// No hour limit at all in the task system (Haim, 2026-12-03: "להסיר את מגבלת השעות במודול הזה של
+// משימות"; the per-business switch above was not enough — it was left off). Every message goes out at
+// once, any hour, any day; what is left in the queue goes on the next cron run. Set to false to bring
+// the Sunday–Thursday 08:00–17:00 window back.
+export const NO_HOUR_LIMIT = true;
+
 export function inSendWindow(date = new Date()) {
+  if (NO_HOUR_LIMIT) return true;
   const hour = Number(partsOf(date, { hour: 'numeric', hourCycle: 'h23' }).hour);
   return hour >= SEND_FROM_HOUR && hour < SEND_UNTIL_HOUR && !isRestDay(date);
 }

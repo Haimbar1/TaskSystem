@@ -23,3 +23,10 @@ one) is not done until that guide says it, in the same words the screen uses: up
 file, used by the other systems' assistants), add a suggested question when people will ask about
 it, and push the CRM change together with this one. If the CRM repo isn't available in the
 session, say so and give the text to add.
+
+## No hour limit on WhatsApp messages (Haim, 2026-12-03)
+
+The Sunday–Thursday 08:00–17:00 send window is off for the whole task system: `NO_HOUR_LIMIT = true` in
+`server/src/services/sendWindow.js`. Every message (task updates, notes, meeting summaries) goes out at
+once, any hour, any day; whatever was waiting in the queue goes on the next hourly cron run. The daily
+overdue reminder still skips Friday and Saturday. Set the constant to `false` to bring the window back.

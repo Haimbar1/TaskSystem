@@ -5,7 +5,7 @@ import { requireActor } from '../services/auditLog.js';
 import { resolveCreatorId, createTaskRecord } from '../services/taskCreate.js';
 import { transcribe, analyze, matchUser, MissingKeyError } from '../services/aiClient.js';
 import {
-  CHUNK_MAX_BYTES, saveChunk, takeAudio, getMeeting, listMeetings, replaceParticipants, replaceItems,
+  CHUNK_MAX_BYTES, saveChunk, readAudio, getTranscript, saveTranscript, finishUpload, getMeeting, listMeetings, replaceParticipants, replaceItems,
   ensureMeetingTables, sendMeetingSummary,
 } from '../services/meetings.js';
 
@@ -35,10 +35,15 @@ router.post('/analyze', async (req, res) => {
   const { upload_id, mime, kind, title, hint, participants = [] } = req.body || {};
   if (!isUuid(upload_id) || !['meeting', 'tasks'].includes(kind)) return res.status(400).json({ error: 'בקשה לא תקינה' });
   try {
-    const audio = await takeAudio(req.tenantId, upload_id);
-    if (!audio) return res.status(400).json({ error: 'ההקלטה לא הועלתה' });
-    const transcript = await transcribe(req.tenantId, audio, mime);
-    if (!transcript) return res.status(422).json({ error: 'לא זוהה דיבור בהקלטה' });
+    // a retry after a failed summary starts from the saved transcript, not from the audio
+    let transcript = await getTranscript(req.tenantId, upload_id);
+    if (!transcript) {
+      const audio = await readAudio(req.tenantId, upload_id);
+      if (!audio) return res.status(400).json({ error: 'ההקלטה לא הועלתה' });
+      transcript = await transcribe(req.tenantId, audio, mime);
+      if (!transcript) return res.status(422).json({ error: 'לא זוהה דיבור בהקלטה' });
+      await saveTranscript(req.tenantId, upload_id, transcript);
+    }
     const { rows: users } = await pool.query(
       "SELECT id, name, phone FROM users WHERE tenant_id = $1 AND email IS DISTINCT FROM 'embed@service.local'",
       [req.tenantId]
@@ -48,7 +53,10 @@ router.post('/analyze', async (req, res) => {
       const u = matchUser(i.assignee_name, users);
       return { title: i.title, description: i.description, assignee_user_id: u?.id || null, due_date: i.due_date };
     });
-    if (kind === 'tasks') return res.json({ kind, transcript, summary: found.summary, items });
+    if (kind === 'tasks') {
+      await finishUpload(req.tenantId, upload_id);
+      return res.json({ kind, transcript, summary: found.summary, items });
+    }
 
     // spoken names that aren't already picked become guests the user can complete with a phone
     const chosen = participants.map((p) => ({ user_id: p.user_id || null, name: p.name || '', phone: p.phone || '' }));
@@ -76,6 +84,7 @@ router.post('/analyze', async (req, res) => {
     } finally {
       client.release();
     }
+    await finishUpload(req.tenantId, upload_id);
     res.status(201).json({ kind, meeting: await getMeeting(req.tenantId, id) });
   } catch (err) {
     console.error('POST /api/meetings/analyze failed:', err);

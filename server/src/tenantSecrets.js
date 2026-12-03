@@ -139,7 +139,8 @@ export async function writeToVault(tenantId, values, byEmail) {
 // The AI keys are entered in the portal under other systems' modules, not under 'tasks', so every
 // module is asked in turn (same as the CRM's portalBusinessSecret; Haim, 2026-12-03: the meetings
 // screen said OPENAI_API_KEY was missing for Bonsai while the portal had it).
-const PORTAL_MODULES = ['tasks', 'crm', 'whatsapp', 'botapp', 'site', 'portal'];
+// (pricing / seo / geo / marketing / cad / purchasing: a key can be entered under any system's module)
+const PORTAL_MODULES = ['tasks', 'crm', 'whatsapp', 'botapp', 'site', 'portal', 'pricing', 'seogeo', 'seo', 'geo', 'marketing', 'cad', 'purchasing', 'onboarding'];
 // accept: tells a usable value from one pasted into the wrong field (an Anthropic key under
 // OPENAI_API_KEY). The same key can sit in several modules, so the first value that passes wins; if
 // none passes, the first value found is returned, so the caller can explain what is wrong with it.
@@ -148,10 +149,8 @@ export async function getVaultSecret(tenantId, key, { accept } = {}) {
   const portalId = row.portal_tenant_id ? Number(row.portal_tenant_id) : null;
   const found = [];
   if (portalId) {
-    for (const m of PORTAL_MODULES) {
-      const value = (await fetchFromPortal(portalId, m))[key];
-      if (value) found.push(value);
-    }
+    const all = await Promise.all(PORTAL_MODULES.map((m) => fetchFromPortal(portalId, m)));
+    for (const secrets of all) if (secrets[key]) found.push(secrets[key]);
   }
   if (portalId === ORIGINAL_PORTAL_TENANT && process.env[key]) found.push(process.env[key]);
   return (accept && found.find(accept)) || found[0] || '';

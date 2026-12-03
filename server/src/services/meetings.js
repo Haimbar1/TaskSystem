@@ -43,6 +43,12 @@ CREATE TABLE IF NOT EXISTS meeting_audio_chunks (
   data BYTEA NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (upload_id, idx)
+);
+CREATE TABLE IF NOT EXISTS meeting_transcripts (
+  upload_id UUID PRIMARY KEY,
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  transcript TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );`;
 
 let ready = false;
@@ -64,15 +70,38 @@ export async function saveChunk(tenantId, uploadId, idx, data) {
   );
 }
 
-export async function takeAudio(tenantId, uploadId) {
+// The uploaded audio, left in place: it is only deleted once its transcript is saved, so a failed
+// transcription (a wrong key, say) can be retried without uploading the recording again.
+export async function readAudio(tenantId, uploadId) {
   await ensureMeetingTables();
   const { rows } = await pool.query(
     'SELECT data FROM meeting_audio_chunks WHERE upload_id = $1 AND tenant_id = $2 ORDER BY idx',
     [uploadId, tenantId]
   );
-  await pool.query('DELETE FROM meeting_audio_chunks WHERE upload_id = $1 AND tenant_id = $2', [uploadId, tenantId]);
   await pool.query("DELETE FROM meeting_audio_chunks WHERE created_at < now() - interval '1 day'");
+  await pool.query("DELETE FROM meeting_transcripts WHERE created_at < now() - interval '1 day'");
   return rows.length ? Buffer.concat(rows.map((r) => r.data)) : null;
+}
+
+export async function getTranscript(tenantId, uploadId) {
+  await ensureMeetingTables();
+  const { rows } = await pool.query('SELECT transcript FROM meeting_transcripts WHERE upload_id = $1 AND tenant_id = $2', [uploadId, tenantId]);
+  return rows[0]?.transcript || '';
+}
+
+// The transcript is kept (a failed summary is retried from it, without transcribing again) and the audio goes.
+export async function saveTranscript(tenantId, uploadId, transcript) {
+  await pool.query(
+    `INSERT INTO meeting_transcripts (upload_id, tenant_id, transcript) VALUES ($1, $2, $3)
+     ON CONFLICT (upload_id) DO UPDATE SET transcript = EXCLUDED.transcript`,
+    [uploadId, tenantId, transcript]
+  );
+  await pool.query('DELETE FROM meeting_audio_chunks WHERE upload_id = $1 AND tenant_id = $2', [uploadId, tenantId]);
+}
+
+// The recording is done with: its meeting / tasks were produced.
+export async function finishUpload(tenantId, uploadId) {
+  await pool.query('DELETE FROM meeting_transcripts WHERE upload_id = $1 AND tenant_id = $2', [uploadId, tenantId]);
 }
 
 // A meeting with its participants and action items (due_date comes back as "YYYY-MM-DD").

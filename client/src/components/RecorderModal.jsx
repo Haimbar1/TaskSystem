@@ -41,6 +41,7 @@ export default function RecorderModal({ onClose, initialKind = null }) {
   const timer = useRef(null);
   const blobRef = useRef(null);
   const fileInput = useRef(null);
+  const uploaded = useRef(null); // upload id once the recording is on the server: a retry doesn't send it again
 
   useEffect(() => {
     api.getUsers().then(setUsers).catch(() => {});
@@ -65,6 +66,7 @@ export default function RecorderModal({ onClose, initialKind = null }) {
     chunks.current = [];
     recorder.current.ondataavailable = (e) => e.data.size && chunks.current.push(e.data);
     recorder.current.onstop = () => {
+      uploaded.current = null;
       blobRef.current = new Blob(chunks.current, { type: recorder.current.mimeType || 'audio/webm' });
       stream.current.getTracks().forEach((t) => t.stop());
       setStep('questions');
@@ -96,6 +98,7 @@ export default function RecorderModal({ onClose, initialKind = null }) {
     if (!f) return;
     setError('');
     if (f.size > MAX_FILE) return setError('הקובץ גדול מ-25MB. אפשר לדחוס אותו או לחתוך אותו לחלקים.');
+    uploaded.current = null;
     blobRef.current = f.type ? f : new Blob([f], { type: 'audio/mp4' });
     setSeconds(0);
     setStep('questions');
@@ -106,9 +109,15 @@ export default function RecorderModal({ onClose, initialKind = null }) {
     setStep('working');
     try {
       const blob = blobRef.current;
-      const uploadId = crypto.randomUUID();
-      for (let i = 0, off = 0; off < blob.size; i++, off += CHUNK) {
-        await api.uploadMeetingAudio(uploadId, i, blob.slice(off, off + CHUNK));
+      // the server keeps the audio (then the transcript) until a summary is made, so after a failure
+      // "צור סיכום" again goes straight on, with no new upload and no new transcription
+      let uploadId = uploaded.current;
+      if (!uploadId) {
+        uploadId = crypto.randomUUID();
+        for (let i = 0, off = 0; off < blob.size; i++, off += CHUNK) {
+          await api.uploadMeetingAudio(uploadId, i, blob.slice(off, off + CHUNK));
+        }
+        uploaded.current = uploadId;
       }
       const participants =
         kind === 'meeting'

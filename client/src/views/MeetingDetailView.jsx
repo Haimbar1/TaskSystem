@@ -66,7 +66,7 @@ export default function MeetingDetailView() {
         </label>
         <label className="block text-sm">
           <span className="text-gray-700">סיכום</span>
-          <textarea value={m.summary} onChange={(e) => set({ summary: e.target.value })} rows={7} className="mt-1 w-full border rounded px-2 py-1.5" />
+          <textarea value={m.summary} onChange={(e) => set({ summary: e.target.value })} rows={16} className="mt-1 w-full border rounded px-2 py-1.5" />
         </label>
 
         <div className="text-sm">

@@ -164,6 +164,12 @@ export async function replaceItems(client, meetingId, items = []) {
 
 // Meta wants one line per variable (no newlines/tabs), and the field is limited.
 const oneLine = (s, max) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, max) || '—';
+// The WhatsApp message carries one line per variable, so it gets only the "תקציר מנהלים" part of the
+// structured summary (the full one is behind the link); an older free-text summary goes as it is.
+export function executiveSummary(summary) {
+  const m = String(summary || '').match(/תקציר מנהלים:?\s*([\s\S]*?)(?:\n\s*\n|\n(?:מהלך הדיון|מסקנות והחלטות|משימות):|$)/);
+  return (m?.[1] || summary || '').trim();
+}
 const TEMPLATE = {
   name: process.env.MEETING_TEMPLATE_NAME || 'meeting_summary',
   language: 'he',
@@ -200,7 +206,7 @@ export async function sendMeetingSummary(tenantId, meeting) {
       results.push({ name, ok: false, error: 'אין מספר טלפון' });
       continue;
     }
-    const params = [oneLine(name, 60), oneLine(meeting.title, 80), oneLine(meeting.summary, 700), ` ${link}`];
+    const params = [oneLine(name, 60), oneLine(meeting.title, 80), oneLine(executiveSummary(meeting.summary), 700), ` ${link}`];
     const to = toWhatsAppNumber(phone);
     let wamid = null;
     let error = null;

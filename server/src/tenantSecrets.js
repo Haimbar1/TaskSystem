@@ -26,13 +26,15 @@ export const WHATSAPP_FIELDS = [
 
 const cache = new Map();
 
-async function fetchFromPortal(portalTenantId) {
-  const hit = cache.get(portalTenantId);
+// The portal returns only the fields of `module`, and only when the business has that module.
+async function fetchFromPortal(portalTenantId, module = MODULE) {
+  const cacheKey = `${portalTenantId}|${module}`;
+  const hit = cache.get(cacheKey);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.secrets;
   const sharedSecret = process.env.SSO_SHARED_SECRET;
   if (!sharedSecret) return {};
   try {
-    const token = jwt.sign({ typ: 'secrets', tenantId: portalTenantId, module: MODULE }, sharedSecret, { expiresIn: '30s' });
+    const token = jwt.sign({ typ: 'secrets', tenantId: portalTenantId, module }, sharedSecret, { expiresIn: '30s' });
     const res = await fetch(`${PORTAL_URL}/api/sso/secrets`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -42,7 +44,7 @@ async function fetchFromPortal(portalTenantId) {
     if (!res.ok) throw new Error(`portal ${res.status}`);
     const data = await res.json();
     const secrets = data?.secrets && typeof data.secrets === 'object' ? data.secrets : {};
-    cache.set(portalTenantId, { at: Date.now(), secrets });
+    cache.set(cacheKey, { at: Date.now(), secrets });
     return secrets;
   } catch (err) {
     console.warn('[secrets] reading the portal vault failed:', err?.message);
@@ -53,7 +55,7 @@ async function fetchFromPortal(portalTenantId) {
 
 // After something else wrote a business's vault values (the WhatsApp system, whatsappSystemAccounts.js).
 export function forgetVaultCache(portalTenantId) {
-  cache.delete(Number(portalTenantId));
+  for (const k of [...cache.keys()]) if (k.startsWith(`${Number(portalTenantId)}|`)) cache.delete(k);
 }
 
 // SELECT * so this works where portal_tenant_id hasn't been added yet (portalProvision.js).
@@ -125,7 +127,7 @@ export async function writeToVault(tenantId, values, byEmail) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) return { ok: false, error: data?.error || `portal ${res.status}` };
-    cache.delete(portalId);
+    forgetVaultCache(portalId);
     return { ok: true, saved: data.saved || [], skipped: data.skipped || [] };
   } catch (err) {
     return { ok: false, error: err?.message || 'portal-unreachable' };
@@ -134,11 +136,19 @@ export async function writeToVault(tenantId, values, byEmail) {
 
 // One value from the business's portal vault (e.g. OPENAI_API_KEY, ANTHROPIC_API_KEY for the
 // meetings screen). Only the original business falls back to the Vercel environment, as above.
+// The AI keys are entered in the portal under other systems' modules, not under 'tasks', so every
+// module is asked in turn (same as the CRM's portalBusinessSecret; Haim, 2026-12-03: the meetings
+// screen said OPENAI_API_KEY was missing for Bonsai while the portal had it).
+const PORTAL_MODULES = ['tasks', 'crm', 'whatsapp', 'botapp', 'site', 'portal'];
 export async function getVaultSecret(tenantId, key) {
   const row = await tenantRow(tenantId);
   const portalId = row.portal_tenant_id ? Number(row.portal_tenant_id) : null;
-  const vault = portalId ? await fetchFromPortal(portalId) : {};
-  if (vault[key]) return vault[key];
+  if (portalId) {
+    for (const m of PORTAL_MODULES) {
+      const value = (await fetchFromPortal(portalId, m))[key];
+      if (value) return value;
+    }
+  }
   if (portalId === ORIGINAL_PORTAL_TENANT && process.env[key]) return process.env[key];
   return '';
 }

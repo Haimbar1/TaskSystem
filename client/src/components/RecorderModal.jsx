@@ -13,6 +13,7 @@ import ActionItemsEditor from './ActionItemsEditor.jsx';
 //  4. upload in pieces (a request is capped at ~4.5MB) and analyze
 //  5. voice note: review the proposed tasks and create them; meeting: open the meeting page
 const CHUNK = 3 * 1024 * 1024;
+const MAX_FILE = 25 * 1024 * 1024; // the transcription service's limit
 const fmt = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
 export default function RecorderModal({ onClose, initialKind = null }) {
@@ -39,6 +40,7 @@ export default function RecorderModal({ onClose, initialKind = null }) {
   const stream = useRef(null);
   const timer = useRef(null);
   const blobRef = useRef(null);
+  const fileInput = useRef(null);
 
   useEffect(() => {
     api.getUsers().then(setUsers).catch(() => {});
@@ -86,6 +88,17 @@ export default function RecorderModal({ onClose, initialKind = null }) {
     clearInterval(timer.current);
     recorder.current.stop();
     setRecState('idle');
+  }
+
+  function pickFile(e) {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    setError('');
+    if (f.size > MAX_FILE) return setError('הקובץ גדול מ-25MB. אפשר לדחוס אותו או לחתוך אותו לחלקים.');
+    blobRef.current = f.type ? f : new Blob([f], { type: 'audio/mp4' });
+    setSeconds(0);
+    setStep('questions');
   }
 
   async function analyze() {
@@ -180,13 +193,20 @@ export default function RecorderModal({ onClose, initialKind = null }) {
                   <button onClick={stop} className="px-5 py-2 rounded-lg bg-teal-700 hover:bg-teal-600 text-white font-medium">סיים</button>
                 )}
               </div>
+              {recState === 'idle' && (
+                <div className="pt-2 border-t">
+                  <input ref={fileInput} type="file" accept="audio/*,.m4a,.mp3,.wav,.ogg,.webm,.aac,.mp4" onChange={pickFile} className="hidden" />
+                  <button onClick={() => fileInput.current.click()} className="px-4 py-2 rounded-lg border text-sm text-teal-700 hover:bg-teal-50">📁 העלאת קובץ הקלטה</button>
+                  <p className="text-xs text-gray-400 mt-1">m4a, mp3, wav, ogg, webm — עד 25MB</p>
+                </div>
+              )}
             </div>
           )}
 
           {step === 'questions' && (
             <div className="space-y-4">
               <div>
-                <div className="text-sm font-medium text-gray-700 mb-2">מה זו ההקלטה? ({fmt(seconds)})</div>
+                <div className="text-sm font-medium text-gray-700 mb-2">מה זו ההקלטה?{seconds > 0 && ` (${fmt(seconds)})`}</div>
                 <div className="grid grid-cols-2 gap-2">
                   {[
                     ['meeting', '👥 ישיבה', 'סיכום, משתתפים ונקודות לביצוע. נשמרת ברשימת הפגישות'],

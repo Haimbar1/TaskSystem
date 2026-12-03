@@ -6,7 +6,7 @@ import { api } from '../api.js';
 // thumbnails; clicking one opens it large. In a new task (no taskId yet) the files wait here and
 // TaskFormModal uploads them with uploadAttachment once the task is created.
 
-const MAX_BYTES = 4 * 1024 * 1024; // same as the server's MAX_BYTES
+const PART = 3 * 1024 * 1024; // one request is capped at ~4.5MB, so a bigger file goes in parts of this size
 const THUMB_SIZE = 240; // px, the longer side of the table's thumbnail (shown at 40–48px, sharp on retina)
 export const isImage = (a) => /^image\/(png|jpe?g|gif|webp|bmp|avif)$/i.test(a.mime_type ?? a.type ?? '');
 
@@ -57,7 +57,25 @@ async function makeThumb(file) {
 // Uploads one file, and for an image its thumbnail too (a failed thumbnail only means the table
 // loads the full image instead).
 export async function uploadAttachment(taskId, file) {
-  const saved = await api.addTaskAttachment(taskId, file);
+  let saved;
+  if (file.size <= PART) {
+    saved = await api.addTaskAttachment(taskId, file);
+  } else {
+    const parts = Math.ceil(file.size / PART);
+    const { id } = await api.beginLargeAttachment(taskId, file, parts);
+    for (let i = 0; i < parts; i++) {
+      // a flaky connection gets a couple of retries per part
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await api.addTaskAttachmentPart(taskId, id, i, file.slice(i * PART, (i + 1) * PART));
+          break;
+        } catch (err) {
+          if (attempt >= 2) throw err;
+        }
+      }
+    }
+    saved = await api.completeLargeAttachment(taskId, id);
+  }
   if (isImage(saved)) {
     const thumb = await makeThumb(file);
     if (thumb) await api.setTaskAttachmentThumb(taskId, saved.id, thumb).catch(console.error);
@@ -163,14 +181,7 @@ export default function TaskAttachments({ taskId, pending, onPendingChange, onCh
 
   async function add(files) {
     setError('');
-    const ok = [];
-    for (const file of files) {
-      if (file.size > MAX_BYTES) {
-        setError(`"${file.name}" גדול מדי (${formatSize(file.size)}) — עד ${formatSize(MAX_BYTES)} לקובץ`);
-      } else {
-        ok.push(file);
-      }
-    }
+    const ok = files;
     if (isNew) {
       const now = new Date().toISOString();
       onPendingChange?.((prev) => [...(prev || []), ...ok.map((file) => ({ key: crypto.randomUUID(), file, addedAt: now }))]);
@@ -259,7 +270,7 @@ export default function TaskAttachments({ taskId, pending, onPendingChange, onCh
     try {
       const blob = a.file || (await api.getTaskAttachmentBlob(taskId, a.id));
       const url = URL.createObjectURL(blob);
-      const viewable = isImage(a) || a.mime_type === 'application/pdf';
+      const viewable = isImage(a) || a.mime_type === 'application/pdf' || /^(video|audio)\//.test(a.mime_type || '');
       if (viewable && win) {
         win.location.href = url;
       } else {
@@ -305,7 +316,7 @@ export default function TaskAttachments({ taskId, pending, onPendingChange, onCh
           <div className="rounded-2xl border-4 border-dashed border-emerald-400 bg-white/95 px-8 py-6 text-center shadow-xl">
             <div className="text-3xl mb-1">📎</div>
             <div className="font-bold text-emerald-800">שחררו כאן כדי לצרף למשימה</div>
-            <div className="text-xs text-gray-500 mt-1">תמונות, PDF או כל קובץ — עד 4MB לקובץ</div>
+            <div className="text-xs text-gray-500 mt-1">תמונות, PDF, וידאו או כל קובץ, בלי הגבלת גודל</div>
           </div>
         </div>
       )}
@@ -362,7 +373,7 @@ export default function TaskAttachments({ taskId, pending, onPendingChange, onCh
 
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs text-gray-400">
-          אפשר גם לגרור קבצים לכל מקום בחלון המשימה, או להדביק (Ctrl+V) צילום מסך. עד 4MB לקובץ.
+          אפשר גם לגרור קבצים לכל מקום בחלון המשימה, או להדביק (Ctrl+V) צילום מסך. קבצים גדולים (וידאו) עולים בחלקים, אז ההעלאה יכולה לקחת זמן.
           {isNew && items.length > 0 && ' הקבצים יעלו עם יצירת המשימה.'}
         </p>
         <button

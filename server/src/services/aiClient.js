@@ -12,7 +12,7 @@ export class MissingKeyError extends Error {}
 export async function transcribe(tenantId, buffer, mime = 'audio/webm') {
   const key = await getVaultSecret(tenantId, 'OPENAI_API_KEY');
   if (!key) throw new MissingKeyError('חסר מפתח OPENAI_API_KEY בפורטל (מזהים וחיבורים) לתמלול');
-  const ext = /mp4|m4a|aac/.test(mime) ? 'm4a' : /ogg/.test(mime) ? 'ogg' : /wav/.test(mime) ? 'wav' : 'webm';
+  const ext = /mp4|m4a|aac/.test(mime) ? 'm4a' : /mpeg|mp3/.test(mime) ? 'mp3' : /ogg/.test(mime) ? 'ogg' : /wav/.test(mime) ? 'wav' : 'webm';
   const form = new FormData();
   form.append('file', new Blob([buffer], { type: mime }), `recording.${ext}`);
   form.append('model', TRANSCRIBE_MODEL);

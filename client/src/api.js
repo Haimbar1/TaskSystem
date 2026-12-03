@@ -90,8 +90,32 @@ export const api = {
     const path = `/api/tasks/${id}/attachments/${attachmentId}${thumb ? '/thumb' : ''}`;
     const res = await fetch(`${API_URL}${path}`, { credentials: 'include' });
     if (!res.ok) throw new Error(`API error ${res.status}`);
-    return res.blob();
+    // A big file (a video) comes in parts: the first is this answer, the rest are asked for by number.
+    const parts = Number(res.headers.get('X-Parts')) || 0;
+    if (!parts) return res.blob();
+    const type = decodeURIComponent(res.headers.get('X-File-Type') || '') || 'application/octet-stream';
+    const blobs = [await res.blob()];
+    for (let i = 1; i < parts; i++) {
+      const r = await fetch(`${API_URL}${path}?part=${i}`, { credentials: 'include' });
+      if (!r.ok) throw new Error(`API error ${r.status}`);
+      blobs.push(await r.blob());
+    }
+    return new Blob(blobs, { type });
   },
+  // A file bigger than one request: begin, send each part, complete (server/src/routes/taskRoutes.js).
+  beginLargeAttachment: (id, file, parts) =>
+    request(`/api/tasks/${id}/attachments/large`, {
+      method: 'POST',
+      body: JSON.stringify({ file_name: file.name || 'קובץ', mime_type: file.type || '', size: file.size, parts }),
+    }),
+  addTaskAttachmentPart: (id, attachmentId, idx, blob) =>
+    request(`/api/tasks/${id}/attachments/${attachmentId}/parts/${idx}`, {
+      method: 'PUT',
+      body: blob,
+      headers: { 'Content-Type': 'application/octet-stream' },
+    }),
+  completeLargeAttachment: (id, attachmentId) =>
+    request(`/api/tasks/${id}/attachments/${attachmentId}/complete`, { method: 'POST' }),
   // Meetings and voice notes (server/src/routes/meetingRoutes.js). created_by is only used inside an
   // embed, where the shared login needs to be told who is acting.
   getMeetings: () => request('/api/meetings'),

@@ -2,9 +2,11 @@ import { pool } from '../db.js';
 
 // Files attached to a task ("קבצים מצורפים" in the task form): images, PDFs, anything. Kept in
 // Postgres itself, since the server runs as Vercel serverless functions with no disk. Vercel caps a
-// request body at about 4.5MB, so one file is limited to MAX_BYTES.
+// request body (and response) at about 4.5MB, so a file bigger than MAX_BYTES travels in parts of at
+// most MAX_BYTES: uploaded part by part, then downloaded part by part (see "parts" below). There is no
+// limit on the size of a file (videos too).
 
-export const MAX_BYTES = 4 * 1024 * 1024;
+export const MAX_BYTES = 4 * 1024 * 1024; // one request's body
 
 // Same as migrations/010_task_attachments.sql (keep in sync), so a serverless deploy creates it on first use.
 const CREATE_TABLE = `
@@ -21,7 +23,17 @@ CREATE TABLE IF NOT EXISTS task_attachments (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS task_attachments_task_created ON task_attachments (task_id, created_at);
-ALTER TABLE task_attachments ADD COLUMN IF NOT EXISTS thumb BYTEA;`;
+ALTER TABLE task_attachments ADD COLUMN IF NOT EXISTS thumb BYTEA;
+-- A big file: data is empty, the bytes are in task_attachment_parts; ready turns true once all parts are in.
+ALTER TABLE task_attachments ADD COLUMN IF NOT EXISTS parts INTEGER;
+ALTER TABLE task_attachments ADD COLUMN IF NOT EXISTS ready BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE task_attachments ALTER COLUMN size_bytes TYPE BIGINT;
+CREATE TABLE IF NOT EXISTS task_attachment_parts (
+  attachment_id UUID NOT NULL REFERENCES task_attachments(id) ON DELETE CASCADE,
+  idx INTEGER NOT NULL,
+  data BYTEA NOT NULL,
+  PRIMARY KEY (attachment_id, idx)
+);`;
 
 // The images the table shows a thumbnail of (TableView "תמונה"); the same list as INLINE_TYPES' images
 // in routes/taskRoutes.js.
@@ -36,13 +48,13 @@ export async function ensureTable() {
   tableReady = true;
 }
 
-const COLUMNS = 'id, user_id, author_name, via_monday, file_name, mime_type, size_bytes, created_at';
+const COLUMNS = 'id, user_id, author_name, via_monday, file_name, mime_type, size_bytes::float8 AS size_bytes, parts, created_at';
 
 // Without the file contents — those come one at a time from getAttachment.
 export async function listAttachments(taskId) {
   await ensureTable();
   const { rows } = await pool.query(
-    `SELECT ${COLUMNS} FROM task_attachments WHERE task_id = $1 ORDER BY created_at`,
+    `SELECT ${COLUMNS} FROM task_attachments WHERE task_id = $1 AND ready ORDER BY created_at`,
     [taskId]
   );
   return rows;
@@ -61,7 +73,7 @@ export async function addAttachment(taskId, actor, { fileName, mimeType, data })
 export async function getAttachment(taskId, attachmentId) {
   await ensureTable();
   const { rows } = await pool.query(
-    `SELECT ${COLUMNS}, data FROM task_attachments WHERE id = $1 AND task_id = $2`,
+    `SELECT ${COLUMNS}, data FROM task_attachments WHERE id = $1 AND task_id = $2 AND ready`,
     [attachmentId, taskId]
   ).catch(() => ({ rows: [] })); // not a uuid
   return rows[0] || null;
@@ -97,4 +109,51 @@ export async function deleteAttachment(taskId, attachmentId) {
     [attachmentId, taskId]
   ).catch(() => ({ rows: [] }));
   return rows[0] || null;
+}
+
+// A file bigger than one request: the row is created first (not ready, so not listed), then the parts
+// arrive one by one, then completeLarge makes it ready.
+export async function beginLarge(taskId, actor, { fileName, mimeType, size, parts }) {
+  await ensureTable();
+  // abandoned uploads (the browser closed half way) go after a day
+  await pool.query("DELETE FROM task_attachments WHERE NOT ready AND created_at < now() - interval '1 day'");
+  const { rows } = await pool.query(
+    `INSERT INTO task_attachments (task_id, user_id, author_name, via_monday, file_name, mime_type, size_bytes, data, parts, ready)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, ''::bytea, $8, false) RETURNING id`,
+    [taskId, actor.userId, actor.name, actor.viaMonday, fileName, mimeType, size, parts]
+  );
+  return rows[0].id;
+}
+
+export async function savePart(taskId, attachmentId, idx, data) {
+  await ensureTable();
+  const { rows } = await pool.query(
+    'SELECT parts FROM task_attachments WHERE id = $1 AND task_id = $2 AND NOT ready',
+    [attachmentId, taskId]
+  ).catch(() => ({ rows: [] }));
+  if (!rows[0] || idx < 0 || idx >= rows[0].parts) return false;
+  await pool.query(
+    `INSERT INTO task_attachment_parts (attachment_id, idx, data) VALUES ($1, $2, $3)
+     ON CONFLICT (attachment_id, idx) DO UPDATE SET data = EXCLUDED.data`,
+    [attachmentId, idx, data]
+  );
+  return true;
+}
+
+// null when parts are missing (the row stays not ready).
+export async function completeLarge(taskId, attachmentId) {
+  await ensureTable();
+  const { rows } = await pool.query(
+    `UPDATE task_attachments a SET ready = true
+      WHERE a.id = $1 AND a.task_id = $2 AND NOT a.ready
+        AND (SELECT count(*) FROM task_attachment_parts p WHERE p.attachment_id = a.id) = a.parts
+      RETURNING ${COLUMNS}`,
+    [attachmentId, taskId]
+  ).catch(() => ({ rows: [] }));
+  return rows[0] || null;
+}
+
+export async function getPart(attachmentId, idx) {
+  const { rows } = await pool.query('SELECT data FROM task_attachment_parts WHERE attachment_id = $1 AND idx = $2', [attachmentId, idx]);
+  return rows[0]?.data || null;
 }

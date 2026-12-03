@@ -14,6 +14,10 @@ import {
   ensureTable as ensureAttachmentsTable,
   listAttachments,
   addAttachment,
+  beginLarge,
+  savePart,
+  completeLarge,
+  getPart,
   getAttachment,
   setThumb,
   getThumb,
@@ -210,24 +214,82 @@ router.post(
     ]);
     const task = rows[0];
     if (!task) return res.status(404).json({ error: 'Not found' });
-    req.actor = await actorFor(req);
-    if (req.actor.viaMonday && !req.actor.userId) {
-      return res.status(400).json({ error: 'יש לבחור למעלה "מי את/ה?" כדי שיהיה ידוע מי צירף את הקובץ' });
-    }
+    if (!(await checkAttachmentActor(req, res))) return;
     const attachment = await addAttachment(task.id, req.actor, { fileName, mimeType, data: req.body });
-    await recordAction(req, { action: 'attachment_added', task, details: fileName });
-    // Told about with the task's next WhatsApp update.
-    await logActivity({
-      task,
-      userId: req.actor.userId || req.user.id,
-      field: 'attachment',
-      oldValue: null,
-      newValue: fileName,
-      eventType: 'field_changed',
-    });
+    await announceAttachment(req, task, fileName);
     res.status(201).json(attachment);
   }
 );
+
+// Who is attaching: inside the Monday embed someone has to be picked first.
+async function checkAttachmentActor(req, res) {
+  req.actor = await actorFor(req);
+  if (req.actor.viaMonday && !req.actor.userId) {
+    res.status(400).json({ error: 'יש לבחור למעלה "מי את/ה?" כדי שיהיה ידוע מי צירף את הקובץ' });
+    return false;
+  }
+  return true;
+}
+
+async function announceAttachment(req, task, fileName) {
+  await recordAction(req, { action: 'attachment_added', task, details: fileName });
+  // Told about with the task's next WhatsApp update.
+  await logActivity({
+    task,
+    userId: req.actor.userId || req.user.id,
+    field: 'attachment',
+    oldValue: null,
+    newValue: fileName,
+    eventType: 'field_changed',
+  });
+}
+
+async function taskOf(req) {
+  const { rows } = await pool.query('SELECT * FROM tasks WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
+  return rows[0] || null;
+}
+
+// A file bigger than one request (a video, say) goes in parts: begin → PUT each part (at most
+// MAX_BYTES) → complete. Only then does it show up in the task's files.
+router.post('/:id/attachments/large', async (req, res) => {
+  const task = await taskOf(req);
+  if (!task) return res.status(404).json({ error: 'Not found' });
+  const { file_name, mime_type, size, parts } = req.body || {};
+  if (!Number.isInteger(size) || size <= 0 || !Number.isInteger(parts) || parts < 1) {
+    return res.status(400).json({ error: 'בקשה לא תקינה' });
+  }
+  if (!(await checkAttachmentActor(req, res))) return;
+  const id = await beginLarge(task.id, req.actor, {
+    fileName: String(file_name || 'קובץ').trim().slice(0, 255) || 'קובץ',
+    mimeType: String(mime_type || '').trim().slice(0, 120) || 'application/octet-stream',
+    size,
+    parts,
+  });
+  res.status(201).json({ id });
+});
+
+router.put(
+  '/:id/attachments/:attachmentId/parts/:idx',
+  express.raw({ type: 'application/octet-stream', limit: MAX_BYTES }),
+  async (req, res) => {
+    const task = await taskOf(req);
+    if (!task) return res.status(404).json({ error: 'Not found' });
+    const idx = Number(req.params.idx);
+    if (!Number.isInteger(idx) || !Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'בקשה לא תקינה' });
+    if (!(await savePart(task.id, req.params.attachmentId, idx, req.body))) return res.status(404).json({ error: 'Not found' });
+    res.json({ ok: true });
+  }
+);
+
+router.post('/:id/attachments/:attachmentId/complete', async (req, res) => {
+  const task = await taskOf(req);
+  if (!task) return res.status(404).json({ error: 'Not found' });
+  const attachment = await completeLarge(task.id, req.params.attachmentId);
+  if (!attachment) return res.status(409).json({ error: 'ההעלאה לא הושלמה, חלקים חסרים' });
+  req.actor = await actorFor(req);
+  await announceAttachment(req, task, attachment.file_name);
+  res.status(201).json(attachment);
+});
 
 // Images and PDFs are served inline (thumbnails, opening in a tab); anything else only as a download,
 // and nothing here may run as a page on the API's own site (an uploaded .html or .svg).
@@ -237,6 +299,21 @@ router.get('/:id/attachments/:attachmentId', async (req, res) => {
   if (!rows[0]) return res.status(404).json({ error: 'Not found' });
   const file = await getAttachment(rows[0].id, req.params.attachmentId);
   if (!file) return res.status(404).json({ error: 'Not found' });
+  // A big file comes one part at a time (?part=N, the first when none is asked); X-Parts says how many.
+  if (file.parts) {
+    const idx = req.query.part === undefined ? 0 : Number(req.query.part);
+    const part = Number.isInteger(idx) ? await getPart(file.id, idx) : null;
+    if (!part) return res.status(404).json({ error: 'Not found' });
+    res.set({
+      'Content-Type': 'application/octet-stream',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Parts': String(file.parts),
+      'X-File-Type': encodeURIComponent(file.mime_type),
+      'Access-Control-Expose-Headers': 'X-Parts, X-File-Type',
+      'Cache-Control': 'private, max-age=86400',
+    });
+    return res.send(part);
+  }
   const inline = INLINE_TYPES.test(file.mime_type);
   res.set({
     'Content-Type': inline ? file.mime_type : 'application/octet-stream',

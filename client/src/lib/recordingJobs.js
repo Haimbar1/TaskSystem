@@ -1,0 +1,95 @@
+import { api } from '../api.js';
+
+// A recording is uploaded, transcribed and summarized in the background, so the person can go on
+// working (RecordingJobsToast shows the progress and the result). The job lives here, outside any
+// screen, until it is dismissed; its audio stays in memory until the summary is made.
+// opts: { pieces: Blob[], kind: 'meeting'|'tasks', title, hint, participants, noTasks,
+//         defaultAssignee, defaultDue }
+const CHUNK = 3 * 1024 * 1024;
+const jobs = new Map();
+
+function emit(job) {
+  const { key, kind, title, state, pct, label, error, result } = job;
+  window.dispatchEvent(new CustomEvent('recording-job', { detail: { key, kind, title, state, pct, label, error, result } }));
+}
+
+export const hasRunningRecordingJob = () => [...jobs.values()].some((j) => j.state === 'running');
+
+export function startRecordingJob(opts) {
+  const job = { ...opts, key: crypto.randomUUID(), uploaded: [], state: 'running', pct: 0, label: 'מתחיל…', error: '', result: null };
+  jobs.set(job.key, job);
+  run(job);
+  return job.key;
+}
+
+export function retryRecordingJob(key) {
+  const job = jobs.get(key);
+  if (job && job.state === 'error') run(job);
+}
+
+export function dismissRecordingJob(key) {
+  jobs.delete(key);
+}
+
+async function run(job) {
+  job.state = 'running';
+  job.error = '';
+  const n = job.pieces.length;
+  const total = 2 * n + 1; // per piece: upload + transcription; then the summary
+  const report = (done, label) => {
+    job.pct = Math.min(99, Math.round((done / total) * 100));
+    job.label = label;
+    emit(job);
+  };
+  try {
+    const ids = [];
+    for (let p = 0; p < n; p++) {
+      const blob = job.pieces[p];
+      const where = n > 1 ? ` (קטע ${p + 1} מתוך ${n})` : '';
+      // The server keeps each piece's audio (then its transcript) until the summary is made, so a retry
+      // goes on from where it stopped: no new upload, no new transcription.
+      if (!job.uploaded[p]) {
+        const id = crypto.randomUUID();
+        const chunks = Math.max(1, Math.ceil(blob.size / CHUNK));
+        for (let i = 0; i < chunks; i++) {
+          report(2 * p + i / chunks, `מעלה${where}…`);
+          await api.uploadMeetingAudio(id, i, blob.slice(i * CHUNK, (i + 1) * CHUNK));
+        }
+        job.uploaded[p] = id;
+      }
+      report(2 * p + 1, `מתמלל${where}…`);
+      await api.transcribeRecording({ upload_id: job.uploaded[p], mime: blob.type });
+      ids.push(job.uploaded[p]);
+    }
+    report(2 * n, 'מסכם…');
+    const r = await api.analyzeRecording({
+      upload_ids: ids,
+      mime: job.pieces[0]?.type,
+      kind: job.kind,
+      title: job.title,
+      hint: job.hint,
+      participants: job.participants,
+      no_tasks: job.kind === 'meeting' && job.noTasks,
+    });
+    job.result =
+      job.kind === 'meeting'
+        ? { meetingId: r.meeting.id }
+        : {
+            summary: r.summary,
+            // what the recording didn't say gets the defaults from the questions
+            items: r.items.map((it) => ({
+              ...it,
+              assignee_user_id: it.assignee_user_id || job.defaultAssignee || null,
+              due_date: it.due_date || job.defaultDue || null,
+            })),
+          };
+    job.state = 'done';
+    job.pct = 100;
+    job.pieces = []; // the audio is no longer needed
+  } catch (err) {
+    console.error('recording job failed', err);
+    job.state = 'error';
+    job.error = err.message || 'שגיאה לא ידועה';
+  }
+  emit(job);
+}

@@ -16,6 +16,7 @@ import MeetingsView from './views/MeetingsView.jsx';
 import MeetingDetailView from './views/MeetingDetailView.jsx';
 import WhatsAppSentToast from './components/WhatsAppSentToast.jsx';
 import UploadToast from './components/UploadToast.jsx';
+import RecordingJobsToast from './components/RecordingJobsToast.jsx';
 import { HelpWidget } from './components/HelpWidget.tsx';
 import { helpFetch } from './api.js';
 import PendingTaskOpener from './components/PendingTaskOpener.jsx';
@@ -105,6 +106,7 @@ export default function App() {
       </div>
       <WhatsAppSentToast />
       <UploadToast />
+      <RecordingJobsToast />
       {/* The help assistant (asks the CRM's help service through /api/help) */}
       <HelpWidget
         apiBase="/api/help"

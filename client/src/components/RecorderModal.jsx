@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { useAppContext } from '../context/AppContext.jsx';
 import ActionItemsEditor from './ActionItemsEditor.jsx';
 import { splitAudioFile, MAX_SINGLE } from '../lib/audioSplit.js';
+import { startRecordingJob } from '../lib/recordingJobs.js';
 
 // Record → questions → analysis → review.
 //  1. record (MediaRecorder; the audio is kept in memory until it's uploaded)
@@ -13,15 +14,15 @@ import { splitAudioFile, MAX_SINGLE } from '../lib/audioSplit.js';
 //     assignee / due date for what the recording doesn't say)
 //  4. upload in pieces (a request is capped at ~4.5MB) and analyze
 //  5. voice note: review the proposed tasks and create them; meeting: open the meeting page
-const CHUNK = 3 * 1024 * 1024;
 // a recording is cut into pieces of this many seconds, each transcribed in a request of its own
 const SEG_SECONDS = 600;
 const fmt = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
-export default function RecorderModal({ onClose, initialKind = null }) {
+// review: a finished voice-note job's { items, summary }, to go straight to the review step
+export default function RecorderModal({ onClose, initialKind = null, review = null }) {
   const { user, bumpRefresh } = useAppContext();
   const navigate = useNavigate();
-  const [step, setStep] = useState('record'); // record | questions | working | review | done
+  const [step, setStep] = useState(review ? 'review' : 'record'); // record | questions | review | done
   const [recState, setRecState] = useState('idle'); // idle | recording | paused
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState('');
@@ -34,8 +35,8 @@ export default function RecorderModal({ onClose, initialKind = null }) {
   const [guests, setGuests] = useState([]); // { name, phone }
   const [defaultAssignee, setDefaultAssignee] = useState('');
   const [defaultDue, setDefaultDue] = useState('');
-  const [items, setItems] = useState([]);
-  const [summary, setSummary] = useState('');
+  const [items, setItems] = useState(review?.items || []);
+  const [summary, setSummary] = useState(review?.summary || '');
   const [result, setResult] = useState('');
   const [busy, setBusy] = useState(false);
   const recorder = useRef(null);
@@ -48,7 +49,6 @@ export default function RecorderModal({ onClose, initialKind = null }) {
   const pieces = useRef([]); // the recording's pieces (Blobs), in order
   const fileInput = useRef(null);
   const uploaded = useRef([]); // per piece: its upload id once it is on the server (a retry doesn't send it again)
-  const [progress, setProgress] = useState('');
 
   useEffect(() => {
     api.getUsers().then(setUsers).catch(() => {});
@@ -139,57 +139,27 @@ export default function RecorderModal({ onClose, initialKind = null }) {
     setStep('questions');
   }
 
-  async function analyze() {
-    setError('');
-    setStep('working');
-    try {
-      // The server keeps each piece's audio (then its transcript) until the summary is made, so after a
-      // failure "צור סיכום" again goes on from where it stopped: no new upload, no new transcription.
-      const ids = [];
-      for (let n = 0; n < pieces.current.length; n++) {
-        const blob = pieces.current[n];
-        const label = pieces.current.length > 1 ? ` (קטע ${n + 1} מתוך ${pieces.current.length})` : '';
-        if (!uploaded.current[n]) {
-          setProgress(`מעלה${label}…`);
-          const id = crypto.randomUUID();
-          for (let i = 0, off = 0; off < blob.size; i++, off += CHUNK) {
-            await api.uploadMeetingAudio(id, i, blob.slice(off, off + CHUNK));
-          }
-          uploaded.current[n] = id;
-        }
-        setProgress(`מתמלל${label}…`);
-        await api.transcribeRecording({ upload_id: uploaded.current[n], mime: blob.type });
-        ids.push(uploaded.current[n]);
-      }
-      setProgress('מסכם…');
-      const participants =
-        kind === 'meeting'
-          ? [
-              ...picked.map((id) => ({ user_id: id, name: users.find((u) => u.id === id)?.name || '' })),
-              ...guests.filter((g) => g.name.trim()),
-            ]
-          : [];
-      const r = await api.analyzeRecording({ upload_ids: ids, mime: pieces.current[0]?.type, kind, title, hint, participants, no_tasks: kind === 'meeting' && noTasks });
-      if (kind === 'meeting') {
-        bumpRefresh();
-        onClose();
-        navigate(`/meetings/${r.meeting.id}`);
-        return;
-      }
-      // what the recording didn't say gets the defaults from the questions
-      setItems(
-        r.items.map((it) => ({
-          ...it,
-          assignee_user_id: it.assignee_user_id || defaultAssignee || null,
-          due_date: it.due_date || defaultDue || null,
-        }))
-      );
-      setSummary(r.summary);
-      setStep('review');
-    } catch (err) {
-      setError(err.message);
-      setStep('questions');
-    }
+  // Upload, transcription and summary run in the background (lib/recordingJobs.js, shown by
+  // RecordingJobsToast) so the window can close and the person goes on working.
+  function analyze() {
+    const participants =
+      kind === 'meeting'
+        ? [
+            ...picked.map((id) => ({ user_id: id, name: users.find((u) => u.id === id)?.name || '' })),
+            ...guests.filter((g) => g.name.trim()),
+          ]
+        : [];
+    startRecordingJob({
+      pieces: pieces.current,
+      kind,
+      title: title.trim(),
+      hint,
+      participants,
+      noTasks,
+      defaultAssignee,
+      defaultDue,
+    });
+    onClose();
   }
 
   async function createTasks() {
@@ -217,7 +187,7 @@ export default function RecorderModal({ onClose, initialKind = null }) {
           <h3 className="font-semibold text-gray-800">
             {step === 'review' || step === 'done' ? 'משימות מההקלטה' : '🎙 הקלטה'}
           </h3>
-          {step !== 'working' && recState === 'idle' && (
+          {recState === 'idle' && (
             <button onClick={onClose} className="text-gray-400 hover:text-gray-700 text-lg" aria-label="סגירה">✕</button>
           )}
         </div>
@@ -339,13 +309,6 @@ export default function RecorderModal({ onClose, initialKind = null }) {
                   {kind === 'meeting' ? 'צור סיכום' : 'צור משימות'}
                 </button>
               </div>
-            </div>
-          )}
-
-          {step === 'working' && (
-            <div className="text-center py-8 text-gray-600">
-              <div className="animate-pulse text-2xl mb-2">⏳</div>
-              {progress || 'מעלה…'} זה יכול לקחת כמה דקות להקלטה ארוכה. אל תסגרו את החלון.
             </div>
           )}
 

@@ -148,7 +148,7 @@ export default function TaskFormModal({ task, onClose, onSaved, onCreated, onDel
         // A new task's files go up before the views reload, so its thumbnail is there.
         const failed = [];
         for (const file of files) {
-          await uploadAttachment(saved.id, file).catch((err) => failed.push(`${file.name} (${err.message})`));
+          await uploadAttachment(saved.id, file).catch((err) => err.cancelled || failed.push(`${file.name} (${err.message})`));
         }
         if (failed.length) {
           window.dispatchEvent(new CustomEvent('task-save-failed', {

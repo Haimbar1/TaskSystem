@@ -56,12 +56,13 @@ async function makeThumb(file) {
 }
 
 // Tries again after 1, 2, 4, 8, 15s — a request that fails for a moment shouldn't end the upload.
-async function withRetry(fn, waits = [1000, 2000, 4000, 8000, 15000]) {
+async function withRetry(fn, waits = [1000, 2000, 4000, 8000, 15000], isCancelled = () => false) {
   for (let attempt = 0; ; attempt++) {
+    if (isCancelled()) throw new Error('ההעלאה בוטלה');
     try {
       return await fn();
     } catch (err) {
-      if (attempt >= waits.length) throw err;
+      if (attempt >= waits.length || isCancelled()) throw err;
       await new Promise((r) => setTimeout(r, waits[attempt]));
     }
   }
@@ -75,23 +76,31 @@ export async function uploadAttachment(taskId, file) {
   const key = crypto.randomUUID();
   const report = (state, pct = 0, error = '') =>
     window.dispatchEvent(new CustomEvent('upload-progress', { detail: { key, name: file.name, size: file.size, state, pct, error } }));
+  let cancelled = false;
+  const onCancel = (e) => {
+    if (e.detail?.key === key) cancelled = true;
+  };
+  window.addEventListener('upload-cancel', onCancel);
+  const stopped = () => cancelled;
+  let attachmentId = null;
   report('uploading', 0);
   try {
     let saved;
     if (file.size <= PART) {
-      saved = await withRetry(() => api.addTaskAttachment(taskId, file));
+      saved = await withRetry(() => api.addTaskAttachment(taskId, file), undefined, stopped);
     } else {
       const parts = Math.ceil(file.size / PART);
-      const { id } = await withRetry(() => api.beginLargeAttachment(taskId, file, parts));
+      const { id } = await withRetry(() => api.beginLargeAttachment(taskId, file, parts), undefined, stopped);
+      attachmentId = id;
       let next = 0;
       let done = 0;
       // PARALLEL workers each take the next part until none is left; one failing part stops them all.
       const worker = async () => {
-        while (next < parts) {
+        while (next < parts && !cancelled) {
           const i = next++;
           // A busy server / flaky connection gets several retries per part, each after a longer wait.
           try {
-            await withRetry(() => api.addTaskAttachmentPart(taskId, id, i, file.slice(i * PART, (i + 1) * PART)));
+            await withRetry(() => api.addTaskAttachmentPart(taskId, id, i, file.slice(i * PART, (i + 1) * PART)), undefined, stopped);
           } catch (err) {
             next = parts;
             throw new Error(`חלק ${i + 1} מתוך ${parts} נכשל: ${err.message}`);
@@ -100,7 +109,7 @@ export async function uploadAttachment(taskId, file) {
         }
       };
       await Promise.all(Array.from({ length: Math.min(PARALLEL, parts) }, worker));
-      saved = await withRetry(() => api.completeLargeAttachment(taskId, id));
+      saved = await withRetry(() => api.completeLargeAttachment(taskId, id), undefined, stopped);
     }
     if (isImage(saved)) {
       const thumb = await makeThumb(file);
@@ -109,9 +118,17 @@ export async function uploadAttachment(taskId, file) {
     report('done', 100);
     return saved;
   } catch (err) {
+    if (cancelled) {
+      // the half-uploaded file goes from the database too
+      if (attachmentId) api.deleteTaskAttachment(taskId, attachmentId).catch(console.error);
+      report('cancelled');
+      throw Object.assign(new Error('ההעלאה בוטלה'), { cancelled: true });
+    }
     console.error('upload failed', file.name, err);
     report('error', 0, err.message || 'שגיאה לא ידועה');
     throw err;
+  } finally {
+    window.removeEventListener('upload-cancel', onCancel);
   }
 }
 
@@ -227,7 +244,7 @@ export default function TaskAttachments({ taskId, pending, onPendingChange, onCh
         setSaved((prev) => [...(prev || []), a]);
         onChange?.();
       } catch (err) {
-        setError(`"${file.name}" לא צורף: ${err.message}`);
+        if (!err.cancelled) setError(`"${file.name}" לא צורף: ${err.message}`);
       } finally {
         setUploading((n) => n - 1);
       }

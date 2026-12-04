@@ -13,7 +13,7 @@ export default function UploadToast() {
     function onProgress(e) {
       const d = e.detail;
       setItems((prev) => ({ ...prev, [d.key]: d }));
-      if (d.state === 'done') {
+      if (d.state === 'done' || d.state === 'cancelled') {
         timers[d.key] = setTimeout(() => setItems(({ [d.key]: _, ...rest }) => rest), 4000);
       }
     }
@@ -35,7 +35,7 @@ export default function UploadToast() {
   }, [busy]);
   if (!list.length) return null;
   return (
-    <div dir="rtl" className="fixed bottom-4 right-4 z-[200] w-80 max-w-[calc(100vw-2rem)] space-y-2">
+    <div dir="rtl" className="fixed bottom-24 right-4 z-[200] w-80 max-w-[calc(100vw-2rem)] space-y-2">
       {list.map((u) => (
         <div
           key={u.key}
@@ -43,7 +43,7 @@ export default function UploadToast() {
           className={`rounded-lg shadow-lg border p-3 text-sm ${u.state === 'error' ? 'bg-red-50 border-red-300' : 'bg-white'}`}
         >
           <div className="flex items-center gap-2">
-            <span aria-hidden>{u.state === 'done' ? '✅' : u.state === 'error' ? '⚠️' : '⏳'}</span>
+            <span aria-hidden>{u.state === 'done' ? '✅' : u.state === 'error' ? '⚠️' : u.state === 'cancelled' ? '🚫' : '⏳'}</span>
             <span className="truncate font-medium text-gray-800">{u.name}</span>
             <span className="text-xs text-gray-400 whitespace-nowrap ms-auto">{fmtMB(u.size)}</span>
           </div>
@@ -52,9 +52,18 @@ export default function UploadToast() {
               <div className="mt-2 h-2 bg-gray-200 rounded overflow-hidden">
                 <div className="h-full bg-emerald-600 transition-all" style={{ width: `${Math.max(u.pct, 3)}%` }} />
               </div>
-              <div className="text-xs text-gray-500 mt-1">מעלה… {u.pct}% — אל תסגרו את הדף</div>
+              <div className="flex items-center justify-between mt-1">
+                <span className="text-xs text-gray-500">מעלה… {u.pct}% — אל תסגרו את הדף</span>
+                <button
+                  onClick={() => window.dispatchEvent(new CustomEvent('upload-cancel', { detail: { key: u.key } }))}
+                  className="text-xs text-red-600 hover:underline"
+                >
+                  בטל העלאה
+                </button>
+              </div>
             </>
           )}
+          {u.state === 'cancelled' && <div className="text-xs text-gray-500 mt-1">ההעלאה בוטלה</div>}
           {u.state === 'done' && <div className="text-xs text-emerald-700 mt-1">צורף למשימה</div>}
           {u.state === 'error' && (
             <>

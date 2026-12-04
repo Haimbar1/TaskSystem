@@ -6,7 +6,8 @@ import { api } from '../api.js';
 // thumbnails; clicking one opens it large. In a new task (no taskId yet) the files wait here and
 // TaskFormModal uploads them with uploadAttachment once the task is created.
 
-const PART = 3 * 1024 * 1024; // one request is capped at ~4.5MB, so a bigger file goes in parts of this size
+const PART = 4_000_000; // just under the server's 4MB (MAX_BYTES) per request
+const PARALLEL = 3; // parts in flight at once (the server keeps only a few DB connections per instance)
 const THUMB_SIZE = 240; // px, the longer side of the table's thumbnail (shown at 40–48px, sharp on retina)
 export const isImage = (a) => /^image\/(png|jpe?g|gif|webp|bmp|avif)$/i.test(a.mime_type ?? a.type ?? '');
 
@@ -82,16 +83,23 @@ export async function uploadAttachment(taskId, file) {
     } else {
       const parts = Math.ceil(file.size / PART);
       const { id } = await withRetry(() => api.beginLargeAttachment(taskId, file, parts));
-      for (let i = 0; i < parts; i++) {
-        // A busy server / flaky connection (e.g. the shared DB's "too many clients") gets several
-        // retries per part, each after a longer wait, so one hiccup doesn't lose a whole video.
-        try {
-          await withRetry(() => api.addTaskAttachmentPart(taskId, id, i, file.slice(i * PART, (i + 1) * PART)));
-        } catch (err) {
-          throw new Error(`חלק ${i + 1} מתוך ${parts} נכשל: ${err.message}`);
+      let next = 0;
+      let done = 0;
+      // PARALLEL workers each take the next part until none is left; one failing part stops them all.
+      const worker = async () => {
+        while (next < parts) {
+          const i = next++;
+          // A busy server / flaky connection gets several retries per part, each after a longer wait.
+          try {
+            await withRetry(() => api.addTaskAttachmentPart(taskId, id, i, file.slice(i * PART, (i + 1) * PART)));
+          } catch (err) {
+            next = parts;
+            throw new Error(`חלק ${i + 1} מתוך ${parts} נכשל: ${err.message}`);
+          }
+          report('uploading', Math.round((++done / parts) * 100));
         }
-        report('uploading', Math.round(((i + 1) / parts) * 100));
-      }
+      };
+      await Promise.all(Array.from({ length: Math.min(PARALLEL, parts) }, worker));
       saved = await withRetry(() => api.completeLargeAttachment(taskId, id));
     }
     if (isImage(saved)) {

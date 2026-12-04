@@ -26,7 +26,9 @@ export async function transcribe(tenantId, buffer, mime = 'audio/webm') {
     const form = new FormData();
     form.append('file', new Blob([buffer], { type: mime }), `recording.${ext}`);
     form.append('model', TRANSCRIBE_MODEL);
-    form.append('language', 'he');
+    // no forced language: Whisper detects it, so speech in another language is transcribed properly
+    // and translated to Hebrew below (forcing 'he' turned foreign speech into gibberish)
+    form.append('response_format', 'verbose_json');
     try {
       res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
         method: 'POST',
@@ -48,7 +50,38 @@ export async function transcribe(tenantId, buffer, mime = 'audio/webm') {
     const why = data?.error?.message || res?.status || 'timeout';
     throw new Error(`התמלול נכשל: ${why}. ההקלטה נשמרה, אפשר ללחוץ שוב על "צור סיכום"`);
   }
-  return String(data.text || '').trim();
+  const text = String(data.text || '').trim();
+  const lang = String(data.language || '').toLowerCase();
+  if (!text || !lang || lang === 'hebrew' || lang === 'he') return text;
+  return await translateToHebrew(tenantId, text, lang);
+}
+
+// Speech in another language (Haim, 2026-12-04: "if it's in another language, translate to Hebrew"):
+// the transcript is kept in Hebrew so the summary and the tasks come out in Hebrew. Without the
+// Anthropic key, or if the translation fails, the original text is kept (better than losing the meeting).
+async function translateToHebrew(tenantId, text, lang) {
+  try {
+    const key = await getVaultSecret(tenantId, 'ANTHROPIC_API_KEY', { accept: (k) => k.startsWith('sk-ant-') });
+    if (!key) return text;
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: SUMMARY_MODEL,
+        max_tokens: 8192,
+        system: `התמלול הבא של הקלטה הוא בשפה: ${lang}. תרגם אותו לעברית נאמנה ושוטפת. אל תסכם ואל תוסיף ואל תקצר. שמות אנשים ומקומות השאר כפי שהם. החזר את התרגום בלבד, בלי הקדמה.`,
+        messages: [{ role: 'user', content: text }],
+      }),
+      signal: AbortSignal.timeout(120000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error?.message || res.status);
+    const out = (data.content || []).map((c) => c.text || '').join('').trim();
+    return out ? `[תורגם מ-${lang}]\n${out}` : text;
+  } catch (err) {
+    console.warn('[transcribe] translation to Hebrew failed:', err?.message || err);
+    return text;
+  }
 }
 
 const toIsoDate = (d) => d.toISOString().slice(0, 10);
@@ -61,7 +94,7 @@ export async function analyze(tenantId, transcript, { kind, userNames = [], toda
   if (!key) throw new MissingKeyError('חסר מפתח ANTHROPIC_API_KEY בפורטל (מזהים וחיבורים) לסיכום');
   const weekday = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'][today.getDay()];
   const system = [
-    'אתה עוזר שמנתח תמלול בעברית של ' + (kind === 'meeting' ? 'ישיבה' : 'הודעה קולית עם דברים לעשות') + '.',
+    'אתה עוזר שמנתח תמלול (בעברית, או מתורגם לעברית) של ' + (kind === 'meeting' ? 'ישיבה' : 'הודעה קולית עם דברים לעשות') + '.',
     `היום יום ${weekday}, ${toIsoDate(today)}. המר תאריכים יחסיים ("עד יום חמישי", "בשבוע הבא") לתאריך מדויק YYYY-MM-DD.`,
     'אל תמציא: אם האחראי או התאריך לא נאמרו במפורש, החזר null.',
     userNames.length ? `שמות המשתמשים במערכת: ${userNames.join(', ')}. ב-assignee_name החזר את השם כפי שהוא ברשימה, אם הוזכר.` : '',

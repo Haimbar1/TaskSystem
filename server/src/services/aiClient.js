@@ -1,4 +1,4 @@
-import { getVaultSecret } from '../tenantSecrets.js';
+import { getVaultSecret, explainMissingSecret } from '../tenantSecrets.js';
 
 // Speech-to-text and meeting analysis for the meetings screen. The API keys come from the
 // business's portal vault (tenantSecrets.js getVaultSecret): OPENAI_API_KEY (transcription) and
@@ -11,7 +11,10 @@ export class MissingKeyError extends Error {}
 
 export async function transcribe(tenantId, buffer, mime = 'audio/webm') {
   const key = await getVaultSecret(tenantId, 'OPENAI_API_KEY', { accept: (k) => k.startsWith('sk-') && !k.startsWith('sk-ant-') });
-  if (!key) throw new MissingKeyError('חסר מפתח OPENAI_API_KEY בפורטל (מזהים וחיבורים) לתמלול');
+  if (!key) {
+    const why = await explainMissingSecret(tenantId, 'OPENAI_API_KEY').catch(() => '');
+    throw new MissingKeyError(`חסר מפתח OPENAI_API_KEY בפורטל (מזהים וחיבורים) לתמלול${why ? ` — ${why}` : ''}`);
+  }
   // a key of the other service pasted into this field: say so instead of OpenAI's error
   if (key.startsWith('sk-ant-')) {
     throw new MissingKeyError('בשדה OPENAI_API_KEY בפורטל (מזהים וחיבורים) הוכנס מפתח של Anthropic (מתחיל ב-sk-ant). לתמלול צריך מפתח של OpenAI (מתחיל ב-sk-), מ-platform.openai.com/api-keys');

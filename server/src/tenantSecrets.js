@@ -150,8 +150,27 @@ export async function getVaultSecret(tenantId, key, { accept } = {}) {
   const found = [];
   if (portalId) {
     const all = await Promise.all(PORTAL_MODULES.map((m) => fetchFromPortal(portalId, m)));
-    for (const secrets of all) if (secrets[key]) found.push(secrets[key]);
+    // trimmed, quotes removed: a key pasted with a trailing newline / space or in quotes breaks the Authorization header
+    for (const secrets of all) if (secrets[key]) found.push(String(secrets[key]).trim().replace(/^["']|["']$/g, '').trim());
   }
-  if (portalId === ORIGINAL_PORTAL_TENANT && process.env[key]) found.push(process.env[key]);
+  if (portalId === ORIGINAL_PORTAL_TENANT && process.env[key]) found.push(String(process.env[key]).trim());
   return (accept && found.find(accept)) || found[0] || '';
+}
+
+// Why a vault value wasn't found, for the error shown to the person: is the business linked to the
+// portal, can the server read the portal at all, and under which modules / names does the portal
+// answer something that looks like it (a key saved under another name or another business).
+export async function explainMissingSecret(tenantId, key) {
+  const row = await tenantRow(tenantId);
+  const portalId = row.portal_tenant_id ? Number(row.portal_tenant_id) : null;
+  if (!portalId) return `העסק "${row.name || tenantId}" לא מקושר לפורטל (portal_tenant_id ריק), לכן אי אפשר לקרוא ממנו את המפתח`;
+  if (!process.env.SSO_SHARED_SECRET) return 'SSO_SHARED_SECRET לא מוגדר בשרת משימות, לכן אי אפשר לקרוא את הכספת של הפורטל';
+  const all = await Promise.all(PORTAL_MODULES.map((m) => fetchFromPortal(portalId, m)));
+  const answered = PORTAL_MODULES.filter((_, i) => Object.keys(all[i]).length);
+  const similar = [];
+  all.forEach((secrets, i) => {
+    for (const k of Object.keys(secrets)) if (/openai|gpt|whisper/i.test(k)) similar.push(`${PORTAL_MODULES[i]}:${k}`);
+  });
+  return `פורטל עסק ${portalId}: ` + (answered.length ? `הפורטל החזיר ערכים עבור המודולים ${answered.join(', ')}` : 'הפורטל לא החזיר שום ערך משום מודול (העסק בלי מודולים, או שהפורטל לא ענה)')
+    + (similar.length ? `; שדות דומים: ${similar.join(', ')}` : `; לא נמצא שום שדה בשם ${key} או דומה לו`);
 }

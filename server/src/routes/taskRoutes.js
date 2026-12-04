@@ -19,6 +19,7 @@ import {
   completeLarge,
   getPart,
   getAttachment,
+  getRange,
   setThumb,
   getThumb,
   deleteAttachment,
@@ -337,6 +338,30 @@ router.put(
     res.status(204).end();
   }
 );
+
+// A video/audio file played in the page: answered in ranges (206), at most RANGE_CAP bytes each, since a
+// serverless answer is capped at ~4.5MB. The <video> asks for the next range as it plays or seeks.
+const RANGE_CAP = 3 * 1024 * 1024;
+router.get('/:id/attachments/:attachmentId/stream', async (req, res) => {
+  const { rows } = await pool.query('SELECT id FROM tasks WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
+  if (!rows[0]) return res.status(404).json({ error: 'Not found' });
+  const m = /^bytes=(\d*)-(\d*)$/.exec(req.get('range') || '');
+  let start = m && m[1] !== '' ? Number(m[1]) : 0;
+  let end = m && m[2] !== '' ? Number(m[2]) : Infinity;
+  if (m && m[1] === '' && m[2] !== '') return res.status(416).end(); // suffix ranges: not supported
+  end = Math.min(end, start + RANGE_CAP - 1);
+  const part = await getRange(rows[0].id, req.params.attachmentId, start, end);
+  if (!part || !/^(video|audio)\//i.test(part.mimeType)) return res.status(404).json({ error: 'Not found' });
+  res.status(206).set({
+    'Content-Type': part.mimeType,
+    'Content-Range': `bytes ${part.start}-${part.end}/${part.size}`,
+    'Content-Length': String(part.buf.length),
+    'Accept-Ranges': 'bytes',
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'private, max-age=86400',
+  });
+  res.send(part.buf);
+});
 
 router.get('/:id/attachments/:attachmentId/thumb', async (req, res) => {
   const { rows } = await pool.query('SELECT id FROM tasks WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);

@@ -94,7 +94,7 @@ export async function getThumb(taskId, attachmentId) {
   await ensureTable();
   const { rows } = await pool.query(
     `SELECT mime_type, thumb, CASE WHEN thumb IS NULL THEN data END AS data
-     FROM task_attachments WHERE id = $1 AND task_id = $2 AND mime_type ~* ${IMAGE_TYPE_SQL}`,
+     FROM task_attachments WHERE id = $1 AND task_id = $2 AND (mime_type ~* ${IMAGE_TYPE_SQL} OR thumb IS NOT NULL)`, // a video has a thumb only once the browser made one
     [attachmentId, taskId]
   ).catch(() => ({ rows: [] }));
   const row = rows[0];
@@ -156,4 +156,36 @@ export async function completeLarge(taskId, attachmentId) {
 export async function getPart(attachmentId, idx) {
   const { rows } = await pool.query('SELECT data FROM task_attachment_parts WHERE attachment_id = $1 AND idx = $2', [attachmentId, idx]);
   return rows[0]?.data || null;
+}
+
+// A byte range of a file (for a <video> that plays without downloading it all): { mimeType, size, buf }
+// with buf = bytes start..end (end is cut to the file's size). A big file is read from the one or two
+// parts that cover the range; null when there is no such file.
+export async function getRange(taskId, attachmentId, start, end) {
+  await ensureTable();
+  const { rows } = await pool.query(
+    'SELECT id, mime_type, size_bytes::float8 AS size, parts FROM task_attachments WHERE id = $1 AND task_id = $2 AND ready',
+    [attachmentId, taskId]
+  ).catch(() => ({ rows: [] }));
+  const f = rows[0];
+  if (!f || start >= f.size) return null;
+  end = Math.min(end, f.size - 1);
+  let buf;
+  if (!f.parts) {
+    const r = await pool.query('SELECT substring(data FROM $2::int FOR $3::int) AS buf FROM task_attachments WHERE id = $1', [f.id, start + 1, end - start + 1]);
+    buf = r.rows[0].buf;
+  } else {
+    const first = await pool.query('SELECT octet_length(data) AS n FROM task_attachment_parts WHERE attachment_id = $1 AND idx = 0', [f.id]);
+    const partSize = Number(first.rows[0]?.n);
+    if (!partSize) return null;
+    const a = Math.floor(start / partSize);
+    const b = Math.floor(end / partSize);
+    const r = await pool.query(
+      'SELECT data FROM task_attachment_parts WHERE attachment_id = $1 AND idx BETWEEN $2 AND $3 ORDER BY idx',
+      [f.id, a, b]
+    );
+    const all = Buffer.concat(r.rows.map((x) => x.data));
+    buf = all.subarray(start - a * partSize, end - a * partSize + 1);
+  }
+  return { mimeType: f.mime_type, size: f.size, start, end, buf };
 }

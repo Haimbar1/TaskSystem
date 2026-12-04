@@ -102,6 +102,8 @@ export const api = {
     }
     return new Blob(blobs, { type });
   },
+  // Where a <video> can play the file from, in ranges (server: .../stream); the login cookie goes with it.
+  attachmentStreamUrl: (id, attachmentId) => `${API_URL}/api/tasks/${id}/attachments/${attachmentId}/stream`,
   // A file bigger than one request: begin, send each part, complete (server/src/routes/taskRoutes.js).
   beginLargeAttachment: (id, file, parts) =>
     request(`/api/tasks/${id}/attachments/large`, {

@@ -9,6 +9,7 @@ import { api } from '../api.js';
 const PART = 4_000_000; // just under the server's 4MB (MAX_BYTES) per request
 const PARALLEL = 3; // parts in flight at once (the server keeps only a few DB connections per instance)
 const THUMB_SIZE = 240; // px, the longer side of the table's thumbnail (shown at 40–48px, sharp on retina)
+export const isVideo = (a) => /^video\//i.test(a.mime_type ?? a.type ?? '');
 export const isImage = (a) => /^image\/(png|jpe?g|gif|webp|bmp|avif)$/i.test(a.mime_type ?? a.type ?? '');
 
 function formatSize(bytes) {
@@ -68,6 +69,64 @@ async function withRetry(fn, waits = [1000, 2000, 4000, 8000, 15000], isCancelle
   }
 }
 
+// A frame of a video as a small JPEG (the browser decodes it; null when it can't, e.g. some .mkv codecs).
+async function makeVideoThumb(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const video = document.createElement('video');
+    video.muted = true;
+    video.preload = 'auto';
+    video.playsInline = true;
+    video.src = url;
+    const once = (ev) => new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('timeout')), 10000);
+      video.addEventListener(ev, () => (clearTimeout(t), resolve()), { once: true });
+      video.addEventListener('error', () => (clearTimeout(t), reject(new Error('video error'))), { once: true });
+    });
+    await once('loadeddata');
+    video.currentTime = Math.min(1, (video.duration || 2) / 2);
+    await once('seeked');
+    const scale = Math.min(1, THUMB_SIZE / Math.max(video.videoWidth, video.videoHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+    return await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.8));
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+// A video played in the page (a popup window comes up blank, and phones block it). Saved files play
+// from the server in ranges, so nothing big is downloaded first.
+export function VideoViewer({ src, name, credentials, onClose }) {
+  useEffect(() => {
+    const onKey = (e) => e.key === 'Escape' && (e.stopPropagation(), onClose());
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-[100] bg-black/85 flex flex-col items-center justify-center p-4" onClick={onClose}>
+      <video
+        src={src}
+        controls
+        autoPlay
+        playsInline
+        crossOrigin={credentials ? 'use-credentials' : undefined}
+        className="max-w-full max-h-[80vh] rounded shadow-lg bg-black"
+        onClick={(e) => e.stopPropagation()}
+      />
+      <div className="mt-3 flex items-center gap-3 text-white text-sm" onClick={(e) => e.stopPropagation()}>
+        <span className="truncate max-w-[60vw]">{name}</span>
+        <button type="button" onClick={onClose} className="underline">סגור</button>
+      </div>
+      <p className="text-xs text-white/60 mt-2">אם הווידאו לא מנגן, הדפדפן לא תומך בפורמט שלו (קורה עם mkv) — עדיף להעלות mp4.</p>
+    </div>
+  );
+}
+
 // Uploads one file, and for an image its thumbnail too (a failed thumbnail only means the table
 // loads the full image instead).
 export async function uploadAttachment(taskId, file) {
@@ -111,8 +170,8 @@ export async function uploadAttachment(taskId, file) {
       await Promise.all(Array.from({ length: Math.min(PARALLEL, parts) }, worker));
       saved = await withRetry(() => api.completeLargeAttachment(taskId, id), undefined, stopped);
     }
-    if (isImage(saved)) {
-      const thumb = await makeThumb(file);
+    if (isImage(saved) || isVideo(saved)) {
+      const thumb = await (isImage(saved) ? makeThumb(file) : makeVideoThumb(file));
       if (thumb) await api.setTaskAttachmentThumb(taskId, saved.id, thumb).catch(console.error);
     }
     report('done', 100);
@@ -175,6 +234,7 @@ export default function TaskAttachments({ taskId, pending, onPendingChange, onCh
   const [uploading, setUploading] = useState(0);
   const [error, setError] = useState('');
   const [preview, setPreview] = useState(null); // the image open large
+  const [video, setVideo] = useState(null); // { src, name, credentials, revoke } the video playing
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef(null);
   const rootRef = useRef(null);
@@ -211,16 +271,17 @@ export default function TaskAttachments({ taskId, pending, onPendingChange, onCh
   // Thumbnails: each image is read once, kept as an object URL until the form closes.
   useEffect(() => {
     for (const a of items || []) {
-      if (!isImage(a) || urlsRef.current[a.id]) continue;
+      if ((!isImage(a) && !isVideo(a)) || urlsRef.current[a.id]) continue;
       if (a.file) {
+        if (isVideo(a)) continue;
         keepUrl(a.id, URL.createObjectURL(a.file));
         continue;
       }
       urlsRef.current[a.id] = 'loading';
       api
-        .getTaskAttachmentBlob(taskId, a.id)
+        .getTaskAttachmentBlob(taskId, a.id, { thumb: isVideo(a) }) // a video: only its small picture, if it has one
         .then((blob) => keepUrl(a.id, URL.createObjectURL(blob)))
-        .catch(() => delete urlsRef.current[a.id]);
+        .catch(() => (urlsRef.current[a.id] = isVideo(a) ? 'none' : undefined));
     }
   }, [items, taskId]);
   useEffect(
@@ -314,6 +375,13 @@ export default function TaskAttachments({ taskId, pending, onPendingChange, onCh
 
   async function open(a) {
     if (isImage(a) && urls[a.id] && urls[a.id] !== 'loading') return setPreview(a);
+    if (isVideo(a)) {
+      if (a.file) {
+        const src = URL.createObjectURL(a.file);
+        return setVideo({ src, name: a.file_name, revoke: true });
+      }
+      return setVideo({ src: api.attachmentStreamUrl(taskId, a.id), name: a.file_name, credentials: !!import.meta.env.VITE_API_URL });
+    }
     // Opened before the fetch so the browser doesn't treat it as a popup.
     const win = window.open('', '_blank');
     try {
@@ -353,8 +421,8 @@ export default function TaskAttachments({ taskId, pending, onPendingChange, onCh
     }
   }
 
-  const images = (items || []).filter(isImage);
-  const others = (items || []).filter((a) => !isImage(a));
+  const images = (items || []).filter((a) => isImage(a) || isVideo(a));
+  const others = (items || []).filter((a) => !isImage(a) && !isVideo(a));
 
   return (
     <div ref={rootRef}>
@@ -381,10 +449,15 @@ export default function TaskAttachments({ taskId, pending, onPendingChange, onCh
                 title={a.file ? a.file_name : `${a.file_name} · ${a.author_name || '—'} · ${formatTime(a.created_at)}`}
                 className="block w-24 h-24 border rounded overflow-hidden bg-gray-100"
               >
-                {urls[a.id] && urls[a.id] !== 'loading' ? (
+                {urls[a.id] && urls[a.id] !== 'loading' && urls[a.id] !== 'none' ? (
                   <img src={urls[a.id]} alt={a.file_name} className="w-full h-full object-cover" />
+                ) : isVideo(a) ? (
+                  <span className="text-xs text-gray-600 px-1 break-all">🎬 {a.file_name}</span>
                 ) : (
                   <span className="text-xs text-gray-400">טוען…</span>
+                )}
+                {isVideo(a) && (
+                  <span aria-hidden className="absolute inset-0 flex items-center justify-center text-white text-3xl drop-shadow pointer-events-none">▶</span>
                 )}
               </button>
               <button
@@ -446,6 +519,17 @@ export default function TaskAttachments({ taskId, pending, onPendingChange, onCh
       </div>
       {error && <p role="alert" className="text-red-700 text-sm mt-2 bg-red-50 border border-red-300 rounded p-2">⚠️ {error}</p>}
 
+      {video && (
+        <VideoViewer
+          src={video.src}
+          name={video.name}
+          credentials={video.credentials}
+          onClose={() => {
+            if (video.revoke) URL.revokeObjectURL(video.src);
+            setVideo(null);
+          }}
+        />
+      )}
       {preview && urls[preview.id] && (
         <ImageLightbox url={urls[preview.id]} name={preview.file_name} onClose={() => setPreview(null)} />
       )}

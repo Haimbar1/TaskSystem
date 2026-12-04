@@ -8,7 +8,7 @@ import { api } from '../api.js';
 
 const PART = 4_000_000; // just under the server's 4MB (MAX_BYTES) per request
 const PARALLEL = 3; // parts in flight at once (the server keeps only a few DB connections per instance)
-const THUMB_SIZE = 240; // px, the longer side of the table's thumbnail (shown at 40–48px, sharp on retina)
+const THUMB_SIZE = 480; // px, the longer side of the table's thumbnail (shown at 40–48px, sharp on retina)
 export const isVideo = (a) => /^video\//i.test(a.mime_type ?? a.type ?? '');
 export const isImage = (a) => /^image\/(png|jpe?g|gif|webp|bmp|avif)$/i.test(a.mime_type ?? a.type ?? '');
 
@@ -70,10 +70,12 @@ async function withRetry(fn, waits = [1000, 2000, 4000, 8000, 15000], isCancelle
 }
 
 // A frame of a video as a small JPEG (the browser decodes it; null when it can't, e.g. some .mkv codecs).
-async function makeVideoThumb(file) {
-  const url = URL.createObjectURL(file);
+async function makeVideoThumb(fileOrUrl, credentials = false) {
+  const isUrl = typeof fileOrUrl === 'string';
+  const url = isUrl ? fileOrUrl : URL.createObjectURL(fileOrUrl);
   try {
     const video = document.createElement('video');
+    if (credentials) video.crossOrigin = 'use-credentials';
     video.muted = true;
     video.preload = 'auto';
     video.playsInline = true;
@@ -84,18 +86,27 @@ async function makeVideoThumb(file) {
       video.addEventListener('error', () => (clearTimeout(t), reject(new Error('video error'))), { once: true });
     });
     await once('loadeddata');
-    video.currentTime = Math.min(1, (video.duration || 2) / 2);
-    await once('seeked');
     const scale = Math.min(1, THUMB_SIZE / Math.max(video.videoWidth, video.videoHeight));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
     canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-    return await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.8));
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    // The first frame is often black: try 10%, 25%, 50% into the video and keep the first that isn't dark.
+    const dur = video.duration || 2;
+    for (const at of [0.1, 0.25, 0.5]) {
+      video.currentTime = dur * at;
+      await once('seeked');
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const px = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let sum = 0;
+      for (let i = 0; i < px.length; i += 16) sum += px[i] + px[i + 1] + px[i + 2];
+      if (sum / (px.length / 16) / 3 > 25) break;
+    }
+    return await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
   } catch {
     return null;
   } finally {
-    URL.revokeObjectURL(url);
+    if (!isUrl) URL.revokeObjectURL(url);
   }
 }
 
@@ -281,7 +292,16 @@ export default function TaskAttachments({ taskId, pending, onPendingChange, onCh
       api
         .getTaskAttachmentBlob(taskId, a.id, { thumb: isVideo(a) }) // a video: only its small picture, if it has one
         .then((blob) => keepUrl(a.id, URL.createObjectURL(blob)))
-        .catch(() => (urlsRef.current[a.id] = isVideo(a) ? 'none' : undefined));
+        .catch(async () => {
+          if (!isVideo(a)) return delete urlsRef.current[a.id];
+          // A video uploaded before thumbnails (or whose picture failed): make it now from the stream
+          // and keep it on the server for next time.
+          urlsRef.current[a.id] = 'none';
+          const thumb = await makeVideoThumb(api.attachmentStreamUrl(taskId, a.id), !!import.meta.env.VITE_API_URL);
+          if (!thumb) return;
+          keepUrl(a.id, URL.createObjectURL(thumb));
+          api.setTaskAttachmentThumb(taskId, a.id, thumb).catch(console.error);
+        });
     }
   }, [items, taskId]);
   useEffect(
@@ -447,19 +467,22 @@ export default function TaskAttachments({ taskId, pending, onPendingChange, onCh
                 type="button"
                 onClick={() => open(a)}
                 title={a.file ? a.file_name : `${a.file_name} · ${a.author_name || '—'} · ${formatTime(a.created_at)}`}
-                className="block w-24 h-24 border rounded overflow-hidden bg-gray-100"
+                className={`block w-32 h-32 border rounded overflow-hidden ${isVideo(a) ? 'bg-black' : 'bg-gray-100'}`}
               >
                 {urls[a.id] && urls[a.id] !== 'loading' && urls[a.id] !== 'none' ? (
-                  <img src={urls[a.id]} alt={a.file_name} className="w-full h-full object-cover" />
+                  <img src={urls[a.id]} alt={a.file_name} className={`w-full h-full ${isVideo(a) ? 'object-contain' : 'object-cover'}`} />
                 ) : isVideo(a) ? (
-                  <span className="text-xs text-gray-600 px-1 break-all">🎬 {a.file_name}</span>
+                  <span className="text-4xl text-white/70" aria-hidden>🎬</span>
                 ) : (
                   <span className="text-xs text-gray-400">טוען…</span>
                 )}
                 {isVideo(a) && (
-                  <span aria-hidden className="absolute inset-0 flex items-center justify-center text-white text-3xl drop-shadow pointer-events-none">▶</span>
+                  <span aria-hidden className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                    <span className="w-10 h-10 rounded-full bg-black/55 text-white flex items-center justify-center text-lg pl-0.5">▶</span>
+                  </span>
                 )}
               </button>
+              {isVideo(a) && <div className="w-32 truncate text-xs text-gray-500 mt-0.5" dir="ltr">{a.file_name}</div>}
               <button
                 type="button"
                 onClick={() => remove(a)}

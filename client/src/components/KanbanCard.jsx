@@ -26,7 +26,7 @@ export default function KanbanCard({ task, onDragStart, onOpen, showAssignees = 
         overdue ? 'bg-red-50 border-red-300' : 'bg-white'
       } ${saving ? 'opacity-60 cursor-wait border-emerald-300' : 'cursor-move hover:shadow-md'}`}
     >
-      <div className="text-sm font-medium text-gray-800">
+      <div className="text-[15px] font-bold text-gray-900">
         {task.title}
         {task.archived_at && <ArchivedBadge />}
       </div>
@@ -49,7 +49,7 @@ export default function KanbanCard({ task, onDragStart, onOpen, showAssignees = 
         {task.due_date && (
           <span
             className={`text-xs px-2 py-0.5 rounded-full ${
-              overdue ? 'bg-red-100 text-red-700 font-semibold' : 'bg-gray-50 text-gray-500'
+              overdue ? 'bg-red-100 text-red-700 font-semibold' : 'bg-gray-100 text-gray-800 font-medium'
             }`}
           >
             {new Date(task.due_date).toLocaleDateString('he-IL')}
@@ -57,13 +57,13 @@ export default function KanbanCard({ task, onDragStart, onOpen, showAssignees = 
           </span>
         )}
       </div>
-      {task.creator_name && <div className="text-xs text-gray-400">נפתח ע״י {task.creator_name}</div>}
+      {task.creator_name && <div className="text-xs text-gray-700">נפתח ע״י {task.creator_name}</div>}
       {showAssignees && (task.assignees || []).length > 0 && (
         <div className="flex items-center flex-wrap gap-1">
           {task.assignees.map((a) => (
             <span
               key={a.id}
-              className="text-xs px-2 py-0.5 rounded-full bg-teal-50 text-teal-700"
+              className="text-xs px-2 py-0.5 rounded-full bg-teal-100 text-teal-900 font-medium"
             >
               {a.name || a.email}
             </span>

@@ -28,8 +28,8 @@ export const PRIORITY_LABELS = {
 
 // Small pill shown on each task card.
 export const PRIORITY_COLORS = {
-  urgent: 'bg-red-50 text-red-700',
-  high: 'bg-orange-50 text-orange-700',
-  normal: 'bg-gray-100 text-gray-600',
-  low: 'bg-gray-50 text-gray-500',
+  urgent: 'bg-red-100 text-red-800 font-medium',
+  high: 'bg-orange-100 text-orange-900 font-medium',
+  normal: 'bg-gray-100 text-gray-800 font-medium',
+  low: 'bg-gray-100 text-gray-700 font-medium',
 };

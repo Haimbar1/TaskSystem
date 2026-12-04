@@ -64,7 +64,7 @@ export default function KanbanStatusView() {
               <div className={`h-1 ${colors.bar}`} />
               <div className="p-2">
                 <div className="flex items-center justify-between mb-2 px-1">
-                  <h3 className="font-semibold text-sm text-gray-700">
+                  <h3 className="font-bold text-sm text-gray-900">
                     {status.label}
                     {status.is_final && <span className="text-gray-400 font-normal"> ✓</span>}
                   </h3>

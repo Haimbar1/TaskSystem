@@ -1,10 +1,11 @@
 import { api } from '../api.js';
+import { clearRecordingBackup } from './recordingBackup.js';
 
 // A recording is uploaded, transcribed and summarized in the background, so the person can go on
 // working (RecordingJobsToast shows the progress and the result). The job lives here, outside any
 // screen, until it is dismissed; its audio stays in memory until the summary is made.
 // opts: { pieces: Blob[], kind: 'meeting'|'tasks', title, hint, participants, noTasks,
-//         defaultAssignee, defaultDue }
+//         defaultAssignee, defaultDue, backupId }
 const CHUNK = 3 * 1024 * 1024;
 const jobs = new Map();
 
@@ -86,6 +87,7 @@ async function run(job) {
     job.state = 'done';
     job.pct = 100;
     job.pieces = []; // the audio is no longer needed
+    if (job.backupId) clearRecordingBackup(job.backupId); // nor the local backup
   } catch (err) {
     console.error('recording job failed', err);
     job.state = 'error';

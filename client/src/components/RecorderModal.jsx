@@ -5,6 +5,7 @@ import { useAppContext } from '../context/AppContext.jsx';
 import ActionItemsEditor from './ActionItemsEditor.jsx';
 import { splitAudioFile, MAX_SINGLE } from '../lib/audioSplit.js';
 import { startRecordingJob } from '../lib/recordingJobs.js';
+import { backupChunk, clearRecordingBackup, findRecordingBackup } from '../lib/recordingBackup.js';
 
 // Record → questions → analysis → review.
 //  1. record (MediaRecorder; the audio is kept in memory until it's uploaded)
@@ -49,15 +50,28 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
   const pieces = useRef([]); // the recording's pieces (Blobs), in order
   const fileInput = useRef(null);
   const uploaded = useRef([]); // per piece: its upload id once it is on the server (a retry doesn't send it again)
+  const session = useRef(''); // id of this recording's backup in IndexedDB
+  const pieceNo = useRef(0);
+  const [minimized, setMinimized] = useState(false); // the window is hidden, the recording goes on
+  const [backup, setBackup] = useState(null); // an unfinished recording found from an earlier time
 
   useEffect(() => {
     api.getUsers().then(setUsers).catch(() => {});
+    if (!review) findRecordingBackup().then(setBackup);
     return () => {
       finishing.current = true; // the stopping tracks must not start another piece
       clearInterval(timer.current);
       stream.current?.getTracks().forEach((t) => t.stop());
     };
   }, []);
+
+  // closing or refreshing the browser tab while recording asks first (switching tabs is fine)
+  useEffect(() => {
+    if (recState === 'idle') return undefined;
+    const warn = (e) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [recState]);
 
   async function start() {
     setError('');
@@ -73,6 +87,10 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
     pieces.current = [];
     uploaded.current = [];
     finishing.current = false;
+    session.current = crypto.randomUUID();
+    pieceNo.current = 0;
+    setBackup(null);
+    clearRecordingBackup(); // an older unfinished recording is replaced by this one
     startPiece();
     setSeconds(0);
     startTimer();
@@ -94,7 +112,12 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
     // a low bitrate keeps an hour of speech around 10MB
     const r = new MediaRecorder(stream.current, { ...(mimeRef.current && { mimeType: mimeRef.current }), audioBitsPerSecond: 24000 });
     const got = [];
-    r.ondataavailable = (e) => e.data.size && got.push(e.data);
+    const no = pieceNo.current++;
+    r.ondataavailable = (e) => {
+      if (!e.data.size) return;
+      got.push(e.data);
+      backupChunk(session.current, no, r.mimeType, e.data); // survives a crash or a closed tab
+    };
     r.onstop = () => {
       if (got.length) pieces.current.push(new Blob(got, { type: r.mimeType || 'audio/webm' }));
       if (finishing.current) {
@@ -117,6 +140,33 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
     startTimer();
     setRecState('recording');
   }
+  // throw the recording away (after a confirmation); nothing is kept
+  function cancel() {
+    if (!window.confirm('לבטל את ההקלטה? מה שהוקלט עד עכשיו יימחק.')) return;
+    finishing.current = true;
+    clearInterval(timer.current);
+    const r = recorder.current;
+    if (r) { r.onstop = null; r.ondataavailable = null; if (r.state !== 'inactive') r.stop(); }
+    stream.current?.getTracks().forEach((t) => t.stop());
+    pieces.current = [];
+    clearRecordingBackup();
+    setSeconds(0);
+    setMinimized(false);
+    setRecState('idle');
+  }
+  function recover() {
+    pieces.current = backup.pieces;
+    session.current = backup.session;
+    uploaded.current = [];
+    setSeconds(0);
+    setBackup(null);
+    setStep('questions');
+  }
+  function discardBackup() {
+    clearRecordingBackup();
+    setBackup(null);
+  }
+
   function stop() {
     clearInterval(timer.current);
     finishing.current = true;
@@ -158,6 +208,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
       noTasks,
       defaultAssignee,
       defaultDue,
+      backupId: session.current,
     });
     onClose();
   }
@@ -179,6 +230,20 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
 
   const togglePick = (id) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
 
+  if (minimized && recState !== 'idle') {
+    return (
+      <button
+        onClick={() => setMinimized(false)}
+        dir="rtl"
+        className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-full bg-red-600 hover:bg-red-500 text-white shadow-lg px-4 py-2"
+      >
+        <span className={recState === 'recording' ? 'animate-pulse' : ''}>{recState === 'recording' ? '●' : '⏸'}</span>
+        <span className="font-mono">{fmt(seconds)}</span>
+        <span className="text-sm">חזרה להקלטה</span>
+      </button>
+    );
+  }
+
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-start sm:items-center justify-center p-3 overflow-y-auto" dir="rtl">
       <div className="bg-white rounded-xl shadow-xl w-full max-w-lg overflow-hidden">
@@ -187,8 +252,10 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
           <h3 className="font-semibold text-gray-800">
             {step === 'review' || step === 'done' ? 'משימות מההקלטה' : '🎙 הקלטה'}
           </h3>
-          {recState === 'idle' && (
+          {recState === 'idle' ? (
             <button onClick={onClose} className="text-gray-400 hover:text-gray-700 text-lg" aria-label="סגירה">✕</button>
+          ) : (
+            <button onClick={() => setMinimized(true)} className="text-gray-500 hover:text-gray-800 text-sm" title="ההקלטה ממשיכה ברקע">מזער ▁</button>
           )}
         </div>
 
@@ -197,6 +264,15 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
 
           {step === 'record' && (
             <div className="text-center space-y-4">
+              {backup && recState === 'idle' && (
+                <div className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded p-3 space-y-2">
+                  <div>נמצאה הקלטה שלא הסתיימה ({new Date(backup.at).toLocaleString('he-IL')}). אפשר לשחזר אותה ולהמשיך לסיכום.</div>
+                  <div className="flex justify-center gap-2">
+                    <button onClick={recover} className="px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white">שחזר הקלטה</button>
+                    <button onClick={discardBackup} className="px-3 py-1.5 rounded border">מחק</button>
+                  </div>
+                </div>
+              )}
               <p className="text-sm text-gray-600">הקליטו ישיבה, או הודעה קולית עם דברים שצריך לעשות. אחרי ההקלטה נשאל כמה שאלות.</p>
               <div className="text-3xl font-mono text-gray-800">{fmt(seconds)}</div>
               {recState === 'recording' && <div className="text-red-600 text-sm animate-pulse">● מקליט</div>}
@@ -213,6 +289,9 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
                 )}
                 {recState !== 'idle' && (
                   <button onClick={stop} className="px-5 py-2 rounded-lg bg-teal-700 hover:bg-teal-600 text-white font-medium">סיים</button>
+                )}
+                {recState !== 'idle' && (
+                  <button onClick={cancel} className="px-4 py-2 rounded-lg border border-red-300 text-red-700 hover:bg-red-50">בטל</button>
                 )}
               </div>
               {recState === 'idle' && (
@@ -304,7 +383,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
               )}
 
               <div className="flex justify-between">
-                <button onClick={() => { setStep('record'); setKind(initialKind); setSeconds(0); }} className="px-3 py-2 text-sm text-gray-600 hover:underline">הקלט מחדש</button>
+                <button onClick={() => { clearRecordingBackup(); setStep('record'); setKind(initialKind); setSeconds(0); }} className="px-3 py-2 text-sm text-gray-600 hover:underline">הקלט מחדש</button>
                 <button disabled={!kind} onClick={analyze} className="px-5 py-2 rounded-lg bg-teal-700 hover:bg-teal-600 disabled:opacity-40 text-white font-medium">
                   {kind === 'meeting' ? 'צור סיכום' : 'צור משימות'}
                 </button>

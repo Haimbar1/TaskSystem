@@ -54,6 +54,18 @@ async function makeThumb(file) {
   }
 }
 
+// Tries again after 1, 2, 4, 8, 15s — a request that fails for a moment shouldn't end the upload.
+async function withRetry(fn, waits = [1000, 2000, 4000, 8000, 15000]) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (attempt >= waits.length) throw err;
+      await new Promise((r) => setTimeout(r, waits[attempt]));
+    }
+  }
+}
+
 // Uploads one file, and for an image its thumbnail too (a failed thumbnail only means the table
 // loads the full image instead).
 export async function uploadAttachment(taskId, file) {
@@ -66,23 +78,21 @@ export async function uploadAttachment(taskId, file) {
   try {
     let saved;
     if (file.size <= PART) {
-      saved = await api.addTaskAttachment(taskId, file);
+      saved = await withRetry(() => api.addTaskAttachment(taskId, file));
     } else {
       const parts = Math.ceil(file.size / PART);
-      const { id } = await api.beginLargeAttachment(taskId, file, parts);
+      const { id } = await withRetry(() => api.beginLargeAttachment(taskId, file, parts));
       for (let i = 0; i < parts; i++) {
-        // a flaky connection gets a couple of retries per part
-        for (let attempt = 0; ; attempt++) {
-          try {
-            await api.addTaskAttachmentPart(taskId, id, i, file.slice(i * PART, (i + 1) * PART));
-            break;
-          } catch (err) {
-            if (attempt >= 2) throw new Error(`חלק ${i + 1} מתוך ${parts} נכשל: ${err.message}`);
-          }
+        // A busy server / flaky connection (e.g. the shared DB's "too many clients") gets several
+        // retries per part, each after a longer wait, so one hiccup doesn't lose a whole video.
+        try {
+          await withRetry(() => api.addTaskAttachmentPart(taskId, id, i, file.slice(i * PART, (i + 1) * PART)));
+        } catch (err) {
+          throw new Error(`חלק ${i + 1} מתוך ${parts} נכשל: ${err.message}`);
         }
         report('uploading', Math.round(((i + 1) / parts) * 100));
       }
-      saved = await api.completeLargeAttachment(taskId, id);
+      saved = await withRetry(() => api.completeLargeAttachment(taskId, id));
     }
     if (isImage(saved)) {
       const thumb = await makeThumb(file);

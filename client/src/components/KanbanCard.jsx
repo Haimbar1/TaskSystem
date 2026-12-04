@@ -2,6 +2,16 @@ import { PRIORITY_COLORS, PRIORITY_LABELS, STATUS_COLOR_OPTIONS } from '../const
 import { useAppContext } from '../context/AppContext.jsx';
 import { isOverdue } from '../utils.js';
 import ArchivedBadge from './ArchivedBadge.jsx';
+import { isDoneLine, isItemLine, isLegacyList } from '../descriptionLines.js';
+
+// Ticked / total item lines of the description (the same marks the edit window shows as boxes).
+function checklistProgress(description) {
+  if (!description) return null;
+  const legacy = isLegacyList(description);
+  const items = description.split('\n').filter((l) => isItemLine(l, legacy));
+  if (!items.length) return null;
+  return { done: items.filter(isDoneLine).length, total: items.length };
+}
 
 // A phone has no double click (and no drag here), so one tap opens the task (Haim, 2026-11-04).
 const isTouch = () => typeof window !== 'undefined' && window.matchMedia?.('(hover: none)').matches;
@@ -15,6 +25,8 @@ export default function KanbanCard({ task, onDragStart, onOpen, showAssignees = 
   const overdue = isOverdue(task, statuses);
   const status = statuses.find((s) => s.key === task.status);
   const statusColors = STATUS_COLOR_OPTIONS[status?.color] || STATUS_COLOR_OPTIONS.gray;
+  const progress = checklistProgress(task.description);
+  const pct = progress ? Math.round((progress.done / progress.total) * 100) : 0;
   return (
     <div
       draggable={!saving}
@@ -30,6 +42,17 @@ export default function KanbanCard({ task, onDragStart, onOpen, showAssignees = 
         {task.title}
         {task.archived_at && <ArchivedBadge />}
       </div>
+      {progress && (
+        <div title={`${progress.done} מתוך ${progress.total} סעיפים סומנו`}>
+          <div className="flex items-center justify-between text-xs font-bold text-gray-800">
+            <span>✔ {progress.done}/{progress.total} סעיפים</span>
+            <span>{pct}%</span>
+          </div>
+          <div className="h-2 bg-gray-200 rounded-full overflow-hidden mt-1">
+            <div className={`h-full ${progress.done === progress.total ? 'bg-emerald-500' : 'bg-teal-600'}`} style={{ width: `${pct}%` }} />
+          </div>
+        </div>
+      )}
       {saving && <div className="text-xs text-emerald-700">{sending ? 'שומר ושולח עדכון…' : 'שומר…'}</div>}
       <div className="flex items-center flex-wrap gap-1">
         {showStatus && task.status && (

@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { pool } from '../db.js';
 import { requireActor } from '../services/auditLog.js';
 import { resolveCreatorId, createTaskRecord } from '../services/taskCreate.js';
-import { transcribe, analyze, matchUser, MissingKeyError } from '../services/aiClient.js';
+import { transcribe, MissingKeyError } from '../services/aiClient.js';
+import { analyzeUploads } from '../services/recordingAnalysis.js';
+import { enqueueRecordingJob, getRecordingJob, listOpenRecordingJobs, processRecordingJob, runJobSoon } from '../services/recordingJobs.js';
 import {
   CHUNK_MAX_BYTES, saveChunk, readAudio, getTranscript, saveTranscript, finishUpload, getMeeting, listMeetings, replaceParticipants, replaceItems,
   ensureMeetingTables, sendMeetingSummary,
@@ -56,87 +58,47 @@ router.post('/analyze', async (req, res) => {
   const ids = Array.isArray(upload_ids) && upload_ids.length ? upload_ids : [upload_id];
   if (!ids.every(isUuid) || !['meeting', 'tasks'].includes(kind)) return res.status(400).json({ error: 'בקשה לא תקינה' });
   try {
-    // a retry after a failed summary starts from the saved transcripts, not from the audio
-    const parts = [];
-    for (const id of ids) {
-      let t = await getTranscript(req.tenantId, id);
-      if (!t) {
-        const audio = await readAudio(req.tenantId, id);
-        if (!audio) return res.status(400).json({ error: 'ההקלטה לא הועלתה' });
-        t = (await transcribe(req.tenantId, audio, mime)) || ' ';
-        await saveTranscript(req.tenantId, id, t);
-      }
-      parts.push(t.trim());
-    }
-    // Several files uploaded together (Haim, 2026-12-05): each file's pieces are joined under its own heading,
-    // and the summary is told they are in no particular order (the conclusions may be in the first one).
-    const groups =
-      Array.isArray(file_groups) && file_groups.length > 1 && file_groups.every((g) => Number.isInteger(g?.count) && g.count > 0) && file_groups.reduce((n, g) => n + g.count, 0) === parts.length
-        ? file_groups
-        : null;
-    let transcript;
-    if (groups) {
-      let at = 0;
-      transcript = groups
-        .map((g, i) => {
-          const text = parts.slice(at, at + g.count).filter(Boolean).join('\n\n');
-          at += g.count;
-          return `=== קובץ ${i + 1} מתוך ${groups.length}${g.name ? ` (${String(g.name).slice(0, 80)})` : ''} ===\n${text || '(לא זוהה דיבור בקובץ הזה)'}`;
-        })
-        .join('\n\n');
-      if (!parts.some(Boolean)) transcript = '';
-    } else {
-      transcript = parts.filter(Boolean).join('\n\n');
-    }
-    if (!transcript) return res.status(422).json({ error: 'לא זוהה דיבור בהקלטה' });
-    const { rows: users } = await pool.query(
-      "SELECT id, name, phone FROM users WHERE tenant_id = $1 AND email IS DISTINCT FROM 'embed@service.local'",
-      [req.tenantId]
-    );
-    const found = await analyze(req.tenantId, transcript, { kind, userNames: users.map((u) => u.name), hint, multiFile: groups ? groups.length : 0, noTasks: kind === 'meeting' && !!no_tasks });
-    const items = (kind === 'meeting' && no_tasks ? [] : found.items).map((i) => {
-      // a task can have several people in charge ("לחיים ולמשה"): all that match are kept for the review of a
-      // voice note; a meeting's point keeps one assignee (the first)
-      const ids = [...new Set(i.assignee_names.map((n) => matchUser(n, users)?.id).filter(Boolean))];
-      return { title: i.title, description: i.description, assignee_user_id: ids[0] || null, assignee_user_ids: kind === 'tasks' ? ids : undefined, due_date: i.due_date };
+    const out = await analyzeUploads({
+      tenantId: req.tenantId,
+      creatorId: kind === 'meeting' ? await resolveCreatorId(req) : null,
+      ids, fileGroups: file_groups, mime, kind, title, hint, participants, noTasks: no_tasks,
     });
-    if (kind === 'tasks') {
-      for (const id of ids) await finishUpload(req.tenantId, id);
-      return res.json({ kind, transcript, summary: found.summary, items });
-    }
-
-    // spoken names that aren't already picked become guests the user can complete with a phone
-    const chosen = participants.map((p) => ({ user_id: p.user_id || null, name: p.name || '', phone: p.phone || '' }));
-    for (const name of found.participants) {
-      const u = matchUser(name, users);
-      if (u ? chosen.some((c) => c.user_id === u.id) : chosen.some((c) => c.name === name)) continue;
-      chosen.push(u ? { user_id: u.id, name: u.name, phone: '' } : { user_id: null, name, phone: '' });
-    }
-    const creatorId = await resolveCreatorId(req);
-    const client = await pool.connect();
-    let id;
-    try {
-      await client.query('BEGIN');
-      const { rows } = await client.query(
-        'INSERT INTO meetings (tenant_id, title, summary, transcript, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING id',
-        [req.tenantId, String(title || '').trim() || found.title || 'ישיבה', found.summary, transcript, creatorId]
-      );
-      id = rows[0].id;
-      await replaceParticipants(client, id, chosen);
-      await replaceItems(client, id, items);
-      await client.query('COMMIT');
-    } catch (err) {
-      await client.query('ROLLBACK');
-      throw err;
-    } finally {
-      client.release();
-    }
-    for (const id of ids) await finishUpload(req.tenantId, id);
-    res.status(201).json({ kind, meeting: await getMeeting(req.tenantId, id) });
+    res.status(kind === 'meeting' ? 201 : 200).json(out);
   } catch (err) {
     console.error('POST /api/meetings/analyze failed:', err);
-    res.status(err instanceof MissingKeyError ? 424 : 500).json({ error: err.message });
+    res.status(err.status || (err instanceof MissingKeyError ? 424 : 500)).json({ error: err.message });
   }
+});
+
+// Background processing (Haim, 2026-12-05): the recording is already uploaded; the server transcribes and
+// summarizes it by itself (services/recordingJobs.js, kicked off here and finished by the cron if needed),
+// creates the meeting, and the browser can be closed. body: { upload_ids, file_groups?, mime, title?, hint?, participants?, no_tasks? }
+router.post('/jobs', async (req, res) => {
+  const { upload_ids, file_groups, mime, title, hint, participants = [], no_tasks } = req.body || {};
+  if (!Array.isArray(upload_ids) || !upload_ids.length || !upload_ids.every(isUuid)) return res.status(400).json({ error: 'בקשה לא תקינה' });
+  const creatorId = await resolveCreatorId(req);
+  const job = await enqueueRecordingJob(req.tenantId, creatorId, { upload_ids, file_groups, mime, title, hint, participants, no_tasks });
+  runJobSoon(job.id);
+  res.status(202).json(job);
+});
+
+router.get('/jobs', async (req, res) => {
+  res.json(await listOpenRecordingJobs(req.tenantId));
+});
+
+// The browser starts the work and may leave: the request keeps running on the server (and the cron finishes
+// whatever is left).
+router.post('/jobs/:id/run', async (req, res) => {
+  if (!isUuid(req.params.id) || !(await getRecordingJob(req.tenantId, req.params.id))) return res.status(404).json({ error: 'לא נמצא' });
+  await processRecordingJob(req.params.id);
+  res.json(await getRecordingJob(req.tenantId, req.params.id));
+});
+
+router.get('/jobs/:id', async (req, res) => {
+  if (!isUuid(req.params.id)) return res.status(404).json({ error: 'לא נמצא' });
+  const job = await getRecordingJob(req.tenantId, req.params.id);
+  if (!job) return res.status(404).json({ error: 'לא נמצא' });
+  res.json(job);
 });
 
 router.get('/:id', async (req, res) => {

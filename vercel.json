@@ -15,6 +15,10 @@
     {
       "path": "/api/cron/check-overdue",
       "schedule": "0 * * * *"
+    },
+    {
+      "path": "/api/cron/process-recordings",
+      "schedule": "* * * * *"
     }
   ],
   "functions": {

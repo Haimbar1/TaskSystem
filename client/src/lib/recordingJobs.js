@@ -10,8 +10,8 @@ const CHUNK = 3 * 1024 * 1024;
 const jobs = new Map();
 
 function emit(job) {
-  const { key, kind, title, state, pct, label, error, result } = job;
-  window.dispatchEvent(new CustomEvent('recording-job', { detail: { key, kind, title, state, pct, label, error, result } }));
+  const { key, kind, title, state, pct, label, error, result, background } = job;
+  window.dispatchEvent(new CustomEvent('recording-job', { detail: { key, kind, title, state, pct, label, error, result, background } }));
 }
 
 export const hasRunningRecordingJob = () => [...jobs.values()].some((j) => j.state === 'running');
@@ -32,7 +32,38 @@ export function dismissRecordingJob(key) {
   jobs.delete(key);
 }
 
+// Waits for the server's background job (it works on its own; this only shows the result while the page is open).
+async function watchServerJob(job) {
+  api.runRecordingJob(job.serverJob.id).catch(() => {});
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 6000));
+    const s = await api.getRecordingJob(job.serverJob.id);
+    if (s.state === 'done') {
+      job.result = { meetingId: s.meeting_id };
+      job.state = 'done';
+      emit(job);
+      return;
+    }
+    if (s.state === 'error') throw new Error(s.error || 'העיבוד נכשל');
+  }
+}
+
 async function run(job) {
+  // a retry after the server's job failed: the audio / transcripts are still there, so queue it again
+  if (job.background && job.enqueueParams) {
+    job.state = 'running';
+    job.error = '';
+    emit(job);
+    try {
+      job.serverJob = await api.enqueueRecordingJob(job.enqueueParams);
+      await watchServerJob(job);
+    } catch (err) {
+      job.state = 'error';
+      job.error = err.message || 'שגיאה לא ידועה';
+      emit(job);
+    }
+    return;
+  }
   job.state = 'running';
   job.error = '';
   const n = job.pieces.length;
@@ -44,6 +75,9 @@ async function run(job) {
   };
   try {
     const ids = [];
+    // A meeting is processed by the server on its own (Haim, 2026-12-05): once everything is uploaded the page
+    // can be closed — it transcribes, summarizes and creates the meeting, and the leader opens it later.
+    const background = job.kind === 'meeting';
     for (let p = 0; p < n; p++) {
       const blob = job.pieces[p];
       const where = n > 1 ? ` (קטע ${p + 1} מתוך ${n})` : '';
@@ -58,9 +92,29 @@ async function run(job) {
         }
         job.uploaded[p] = id;
       }
+      ids.push(job.uploaded[p]);
+      if (background) continue;
       report(2 * p + 1, `מתמלל${where}…`);
       await api.transcribeRecording({ upload_id: job.uploaded[p], mime: blob.type });
-      ids.push(job.uploaded[p]);
+    }
+    if (background) {
+      job.enqueueParams = {
+        upload_ids: ids,
+        file_groups: job.fileGroups?.length > 1 ? job.fileGroups : undefined,
+        mime: job.pieces[0]?.type,
+        title: job.title,
+        hint: job.hint,
+        participants: job.participants,
+      };
+      job.serverJob = await api.enqueueRecordingJob(job.enqueueParams);
+      job.background = true;
+      job.pieces = []; // the server has the audio now
+      if (job.backupId) clearRecordingBackup(job.backupId);
+      job.pct = 100;
+      job.label = 'הועלה — השרת מתמלל ומסכם ברקע';
+      emit(job);
+      await watchServerJob(job);
+      return;
     }
     report(2 * n, 'מסכם…');
     const r = await api.analyzeRecording({

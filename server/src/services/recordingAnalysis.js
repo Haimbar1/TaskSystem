@@ -1,0 +1,93 @@
+import { pool } from '../db.js';
+import { transcribe, analyze, matchUser } from './aiClient.js';
+import { getTranscript, readAudio, saveTranscript, finishUpload, getMeeting, replaceParticipants, replaceItems } from './meetings.js';
+
+export class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+// Transcribes (what isn't yet) and analyzes the pieces of a recording. Shared by POST /api/meetings/analyze
+// (the browser waits) and the background jobs (services/recordingJobs.js — nobody waits).
+//  kind 'meeting' → saved as a meeting (participants + action items) → { kind, meeting }
+//  kind 'tasks'   → nothing saved, the proposed tasks are returned → { kind, transcript, summary, items }
+// fileGroups: several files uploaded together — how many pieces each has, so each is read as its own file.
+export async function analyzeUploads({ tenantId, creatorId, ids, fileGroups, mime, kind, title, hint, participants = [], noTasks }) {
+  const parts = [];
+  for (const id of ids) {
+    let t = await getTranscript(tenantId, id);
+    if (!t) {
+      const audio = await readAudio(tenantId, id);
+      if (!audio) throw new HttpError(400, 'ההקלטה לא הועלתה');
+      t = (await transcribe(tenantId, audio, mime)) || ' ';
+      await saveTranscript(tenantId, id, t);
+    }
+    parts.push(t.trim());
+  }
+  // Several files uploaded together (Haim, 2026-12-05): each file's pieces are joined under its own heading,
+  // and the summary is told they are in no particular order (the conclusions may be in the first one).
+  const groups =
+    Array.isArray(fileGroups) && fileGroups.length > 1 && fileGroups.every((g) => Number.isInteger(g?.count) && g.count > 0) && fileGroups.reduce((n, g) => n + g.count, 0) === parts.length
+      ? fileGroups
+      : null;
+  let transcript;
+  if (groups) {
+    let at = 0;
+    transcript = groups
+      .map((g, i) => {
+        const text = parts.slice(at, at + g.count).filter(Boolean).join('\n\n');
+        at += g.count;
+        return `=== קובץ ${i + 1} מתוך ${groups.length}${g.name ? ` (${String(g.name).slice(0, 80)})` : ''} ===\n${text || '(לא זוהה דיבור בקובץ הזה)'}`;
+      })
+      .join('\n\n');
+    if (!parts.some(Boolean)) transcript = '';
+  } else {
+    transcript = parts.filter(Boolean).join('\n\n');
+  }
+  if (!transcript) throw new HttpError(422, 'לא זוהה דיבור בהקלטה');
+  const { rows: users } = await pool.query(
+    "SELECT id, name, phone FROM users WHERE tenant_id = $1 AND email IS DISTINCT FROM 'embed@service.local'",
+    [tenantId]
+  );
+  const found = await analyze(tenantId, transcript, { kind, userNames: users.map((u) => u.name), hint, multiFile: groups ? groups.length : 0, noTasks: kind === 'meeting' && !!noTasks });
+  const items = (kind === 'meeting' && noTasks ? [] : found.items).map((i) => {
+    // a task can have several people in charge ("לחיים ולמשה"): all that match are kept for the review of a
+    // voice note; a meeting's point keeps one assignee (the first)
+    const aids = [...new Set(i.assignee_names.map((n) => matchUser(n, users)?.id).filter(Boolean))];
+    return { title: i.title, description: i.description, assignee_user_id: aids[0] || null, assignee_user_ids: kind === 'tasks' ? aids : undefined, due_date: i.due_date };
+  });
+  if (kind === 'tasks') {
+    for (const id of ids) await finishUpload(tenantId, id);
+    return { kind, transcript, summary: found.summary, items };
+  }
+
+  // spoken names that aren't already picked become guests the user can complete with a phone
+  const chosen = participants.map((p) => ({ user_id: p.user_id || null, name: p.name || '', phone: p.phone || '' }));
+  for (const name of found.participants) {
+    const u = matchUser(name, users);
+    if (u ? chosen.some((c) => c.user_id === u.id) : chosen.some((c) => c.name === name)) continue;
+    chosen.push(u ? { user_id: u.id, name: u.name, phone: '' } : { user_id: null, name, phone: '' });
+  }
+  const client = await pool.connect();
+  let id;
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query(
+      'INSERT INTO meetings (tenant_id, title, summary, transcript, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING id',
+      [tenantId, String(title || '').trim() || found.title || 'ישיבה', found.summary, transcript, creatorId]
+    );
+    id = rows[0].id;
+    await replaceParticipants(client, id, chosen);
+    await replaceItems(client, id, items);
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+  for (const uid of ids) await finishUpload(tenantId, uid);
+  return { kind, meeting: await getMeeting(tenantId, id) };
+}

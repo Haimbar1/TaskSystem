@@ -69,7 +69,7 @@ export default function RecordingJobsToast() {
                     <div className="h-full bg-teal-600 transition-all" style={{ width: `${Math.max(j.pct, 3)}%` }} />
                   </div>
                   <div className="text-xs text-gray-500 mt-1">
-                    {j.label} {j.pct}% — אפשר להמשיך לעבוד, רק לא לסגור את הדף
+                    {j.label} {j.pct}% — {j.background ? 'אפשר לסגור את הדף, הפגישה תופיע ברשימת הפגישות כשתהיה מוכנה' : 'אפשר להמשיך לעבוד, רק לא לסגור את הדף'}
                   </div>
                 </>
               )}

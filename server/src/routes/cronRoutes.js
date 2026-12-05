@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { runScheduledChecks } from '../services/overdueCheck.js';
 import { flushQueue } from '../services/whatsapp.js';
+import { processDueRecordingJobs } from '../services/recordingJobs.js';
 
 const router = Router();
 
@@ -22,6 +23,15 @@ async function checkOverdue(req, res) {
   const queue = await flushQueue();
   res.json({ queue, businesses: await runScheduledChecks() });
 }
+
+// Recordings the server processes in the background (services/recordingJobs.js): every minute, finishes the
+// jobs that are waiting or whose run was cut off.
+async function processRecordings(req, res) {
+  if (!authorized(req)) return res.status(401).json({ error: 'Unauthorized' });
+  res.json({ jobs: await processDueRecordingJobs() });
+}
+router.get('/process-recordings', processRecordings);
+router.post('/process-recordings', processRecordings);
 
 router.get('/check-overdue', checkOverdue);
 router.post('/check-overdue', checkOverdue);

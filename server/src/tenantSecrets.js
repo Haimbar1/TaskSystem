@@ -171,6 +171,9 @@ export async function explainMissingSecret(tenantId, key) {
   all.forEach((secrets, i) => {
     for (const k of Object.keys(secrets)) if (/openai|gpt|whisper/i.test(k)) similar.push(`${PORTAL_MODULES[i]}:${k}`);
   });
-  return `פורטל עסק ${portalId}: ` + (answered.length ? `הפורטל החזיר ערכים עבור המודולים ${answered.join(', ')}` : 'הפורטל לא החזיר שום ערך משום מודול (העסק בלי מודולים, או שהפורטל לא ענה)')
+  // Field NAMES only (never values), so it's visible under which module / name the key was saved.
+  const fieldNames = PORTAL_MODULES.map((m, i) => [m, Object.keys(all[i])]).filter(([, ks]) => ks.length)
+    .map(([m, ks]) => `${m}: ${ks.join(', ')}`);
+  return `פורטל עסק ${portalId}: ` + (answered.length ? `הפורטל החזיר ערכים עבור המודולים ${answered.join(', ')} (שדות — ${fieldNames.join(' | ')})` : 'הפורטל לא החזיר שום ערך משום מודול (העסק בלי מודולים, או שהפורטל לא ענה)')
     + (similar.length ? `; שדות דומים: ${similar.join(', ')}` : `; לא נמצא שום שדה בשם ${key} או דומה לו`);
 }

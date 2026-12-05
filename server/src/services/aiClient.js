@@ -201,3 +201,36 @@ export function matchUser(name, users) {
   const part = users.filter((u) => norm(u.name).includes(n) || n.includes(norm(u.name).split(' ')[0]));
   return part.length === 1 ? part[0] : null;
 }
+
+// One piece of a meeting transcript laid out for reading: paragraphs, and the speaker of each, as lines
+// "שם || טקסט". Whisper doesn't tell speakers apart, so the speaker is read from the conversation itself
+// (who is addressed by name, who answers whom); a real name only when it is clear from the text (one of
+// `participants`, or someone who says who they are), otherwise "משתתף א", "משתתף ב"… — the same label
+// for the same person through the whole meeting (`knownSpeakers`: the labels already used earlier).
+// The words are never changed. Without the Anthropic key, or on a failure, null.
+export async function formatTranscriptPart(tenantId, text, { participants = [], knownSpeakers = [] } = {}) {
+  const key = await getVaultSecret(tenantId, 'ANTHROPIC_API_KEY', { accept: (k) => k.startsWith('sk-ant-') });
+  if (!key) throw new MissingKeyError('חסר מפתח ANTHROPIC_API_KEY בפורטל (מזהים וחיבורים) לסידור התמלול');
+  const system = [
+    'קיבלת קטע מתמלול של ישיבה (תמלול אוטומטי, בלי חלוקה לדוברים). סדר אותו לקריאה נוחה.',
+    'כללים:',
+    '1. החזר שורות בלבד, כל שורה בפורמט: שם הדובר || הטקסט שאמר. (שני קווים אנכיים עם רווחים משני הצדדים).',
+    '2. חלק לפסקאות הגיוניות: כל החלפת דובר היא שורה חדשה, ודובר שמדבר הרבה מתחלק לכמה שורות לפי נושאים (3 עד 5 משפטים בשורה).',
+    '3. אל תשנה, אל תקצר, אל תוסיף ואל תתרגם מילים. רק פיסוק, ירידות שורה ושם הדובר. תקן רק סימני פיסוק ורווחים.',
+    '4. זהה דוברים לפי התוכן: מי שפונה בשם למישהו, מי שעונה לשאלה, מי שמציג את עצמו, החלפת סגנון. אם ברור מהטקסט מי מדבר, כתוב את שמו האמיתי' + (participants.length ? ` (המשתתפים הידועים: ${participants.join(', ')})` : '') + '. אם לא ברור, כתוב "משתתף א", "משתתף ב", "משתתף ג" וכן הלאה, ואותה תווית לאותו אדם לאורך כל התמלול.',
+    knownSpeakers.length ? `דוברים שכבר זוהו בקטעים הקודמים (השתמש באותן תוויות לאותם אנשים, והוסף חדשות רק למי שחדש): ${knownSpeakers.join(', ')}.` : '',
+    '5. אם אי אפשר לדעת שיש כמה דוברים, כתוב הכל כ"משתתף א". אל תנחש שמות. שורת כותרת שמתחילה ב-"===" או "[תורגם" השאר כמו שהיא בשורה נפרדת בלי "||".',
+    '6. החזר את התוצאה בלבד, בלי הסברים והקדמות.',
+  ].filter(Boolean).join('\n');
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({ model: SUMMARY_MODEL, max_tokens: 8192, system, messages: [{ role: 'user', content: text }] }),
+    signal: AbortSignal.timeout(120000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`סידור התמלול נכשל: ${data?.error?.message || res.status}`);
+  const out = (data.content || []).map((c) => c.text || '').join('').trim();
+  if (!out) throw new Error('סידור התמלול חזר ריק, נסו שוב');
+  return out;
+}

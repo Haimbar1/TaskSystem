@@ -7,7 +7,7 @@ import { transcribe, MissingKeyError } from '../services/aiClient.js';
 import { analyzeUploads } from '../services/recordingAnalysis.js';
 import { enqueueRecordingJob, getRecordingJob, listOpenRecordingJobs, processRecordingJob, runJobSoon } from '../services/recordingJobs.js';
 import {
-  CHUNK_MAX_BYTES, saveChunk, readAudio, getTranscript, saveTranscript, finishUpload, getMeeting, listMeetings, replaceParticipants, replaceItems,
+  CHUNK_MAX_BYTES, saveChunk, readAudio, getTranscript, saveTranscript, finishUpload, getMeeting, listMeetings, splitTranscript, saveFormattedPart, replaceParticipants, replaceItems,
   ensureMeetingTables, sendMeetingSummary,
 } from '../services/meetings.js';
 
@@ -99,6 +99,28 @@ router.get('/jobs/:id', async (req, res) => {
   const job = await getRecordingJob(req.tenantId, req.params.id);
   if (!job) return res.status(404).json({ error: 'לא נמצא' });
   res.json(job);
+});
+
+// Lays the transcript out for reading (paragraphs + a speaker each), one piece per request so a long meeting
+// fits the time limit: body { part } from 0; the answer says how many pieces there are, the client goes on
+// until done. A piece is built on the speakers already named in the earlier ones.
+router.post('/:id/format-transcript', async (req, res) => {
+  if (!isUuid(req.params.id)) return res.status(404).json({ error: 'לא נמצא' });
+  const part = Number(req.body?.part) || 0;
+  try {
+    const m = await getMeeting(req.tenantId, req.params.id);
+    if (!m) return res.status(404).json({ error: 'לא נמצא' });
+    const parts = splitTranscript(m.transcript);
+    if (!parts.length) return res.status(422).json({ error: 'אין תמלול לסדר' });
+    if (part < 0 || part >= parts.length) return res.json({ done: true, total: parts.length });
+    const known = part === 0 ? [] : [...new Set((m.transcript_formatted.match(/^[^\n|]{1,30}(?= \|\| )/gm) || []).map((x) => x.trim()))];
+    const out = await formatTranscriptPart(req.tenantId, parts[part], { participants: m.participants.map((p) => p.name).filter(Boolean), knownSpeakers: known });
+    await saveFormattedPart(req.tenantId, m.id, part, out);
+    res.json({ done: part === parts.length - 1, part, total: parts.length });
+  } catch (err) {
+    console.error('POST /api/meetings/:id/format-transcript failed:', err);
+    res.status(err instanceof MissingKeyError ? 424 : 500).json({ error: err.message });
+  }
 });
 
 router.get('/:id', async (req, res) => {

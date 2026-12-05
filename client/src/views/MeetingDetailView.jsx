@@ -3,17 +3,9 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAppContext } from '../context/AppContext.jsx';
 import PageFrame from '../components/PageFrame.jsx';
+import TranscriptPanel from '../components/TranscriptPanel.jsx';
 import ActionItemsEditor from '../components/ActionItemsEditor.jsx';
 import VoiceInput, { appendSpoken } from '../components/VoiceInput.jsx';
-
-// the searched words, marked in the transcript
-function highlight(text, q) {
-  const t = q.trim();
-  if (!t) return text;
-  const esc = t.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&');
-  const parts = text.split(new RegExp(`(${esc})`, 'gi'));
-  return parts.map((p, i) => (i % 2 ? <mark key={i} className="bg-yellow-200">{p}</mark> : p));
-}
 
 const toDate = (v) => (v ? String(v).slice(0, 10) : null);
 
@@ -187,40 +179,7 @@ export default function MeetingDetailView() {
           </button>
         </div>
 
-        <div className="text-sm border rounded-lg p-3 bg-gray-50">
-          <div className="flex flex-wrap items-center gap-3 mb-2">
-            <span className="font-medium text-gray-800">תמלול מלא</span>
-            {m.transcript.trim() && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => navigator.clipboard?.writeText(m.transcript).then(() => setMsg('התמלול הועתק'))}
-                  className="text-teal-700 hover:underline"
-                >
-                  העתק
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const a = document.createElement('a');
-                    a.href = URL.createObjectURL(new Blob([m.transcript], { type: 'text/plain;charset=utf-8' }));
-                    a.download = `${(m.title || 'תמלול').replace(/[\\/:*?"<>|]/g, ' ').trim()}.txt`;
-                    a.click();
-                    URL.revokeObjectURL(a.href);
-                  }}
-                  className="text-teal-700 hover:underline"
-                >
-                  הורד כקובץ
-                </button>
-              </>
-            )}
-          </div>
-          {m.transcript.trim() ? (
-            <p className="whitespace-pre-wrap text-gray-700 max-h-96 overflow-y-auto">{highlight(m.transcript, found)}</p>
-          ) : (
-            <p className="text-gray-500">לא נשמר תמלול לפגישה הזו.</p>
-          )}
-        </div>
+        <TranscriptPanel meeting={m} initialQuery={found} onFormatted={(f) => setM((prev) => ({ ...prev, transcript_formatted: f }))} setMsg={setMsg} />
       </div>
     </PageFrame>
   );

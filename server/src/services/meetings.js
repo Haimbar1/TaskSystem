@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS meetings (
   summary_sent_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE meetings ADD COLUMN IF NOT EXISTS transcript_formatted TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS meetings_tenant_created ON meetings (tenant_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS meeting_participants (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -109,7 +110,7 @@ export async function finishUpload(tenantId, uploadId) {
 export async function getMeeting(tenantId, id) {
   await ensureMeetingTables();
   const { rows } = await pool.query(
-    `SELECT m.id, m.title, m.summary, m.transcript, m.created_at, m.summary_sent_at, m.created_by, u.name AS created_by_name
+    `SELECT m.id, m.title, m.summary, m.transcript, m.transcript_formatted, m.created_at, m.summary_sent_at, m.created_by, u.name AS created_by_name
        FROM meetings m LEFT JOIN users u ON u.id = m.created_by WHERE m.id = $1 AND m.tenant_id = $2`,
     [id, tenantId]
   );
@@ -261,4 +262,38 @@ export async function sendMeetingSummary(tenantId, meeting) {
     await pool.query('UPDATE meetings SET summary_sent_at = now() WHERE id = $1', [meeting.id]);
   }
   return { results };
+}
+
+// The transcript laid out for reading (paragraphs, a speaker per paragraph), made piece by piece
+// (see aiClient.formatTranscriptPart). Part 0 starts it over, the next parts are added to the end.
+export const TRANSCRIPT_PART_CHARS = 6000;
+export function splitTranscript(text) {
+  const parts = [];
+  let cur = '';
+  for (const para of String(text || '').split(/\n+/)) {
+    if (cur && cur.length + para.length > TRANSCRIPT_PART_CHARS) {
+      parts.push(cur);
+      cur = '';
+    }
+    // a very long run without line breaks is cut at sentence ends
+    let rest = para;
+    while (rest.length > TRANSCRIPT_PART_CHARS) {
+      let cut = rest.lastIndexOf('. ', TRANSCRIPT_PART_CHARS);
+      if (cut < TRANSCRIPT_PART_CHARS / 2) cut = rest.lastIndexOf(' ', TRANSCRIPT_PART_CHARS);
+      if (cut < 1) cut = TRANSCRIPT_PART_CHARS;
+      if (cur) { parts.push(cur); cur = ''; }
+      parts.push(rest.slice(0, cut + 1).trim());
+      rest = rest.slice(cut + 1);
+    }
+    cur += (cur ? '\n' : '') + rest;
+  }
+  if (cur.trim()) parts.push(cur);
+  return parts.filter((x) => x.trim());
+}
+export async function saveFormattedPart(tenantId, meetingId, part, text) {
+  await pool.query(
+    `UPDATE meetings SET transcript_formatted = CASE WHEN $3 = 0 THEN $4 ELSE transcript_formatted || E'\n' || $4 END
+      WHERE id = $1 AND tenant_id = $2`,
+    [meetingId, tenantId, part, text]
+  );
 }

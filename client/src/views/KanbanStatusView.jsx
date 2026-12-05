@@ -14,6 +14,7 @@ export default function KanbanStatusView() {
   const [tasks, setTasks] = useState([]);
   const [savingIds, setSavingIds] = useState([]);
   const [editingTask, setEditingTask] = useState(null);
+  const [markedId, setMarkedId] = useState(null); // the card last clicked / opened / dragged
   const [sendUpdate, setSendUpdate] = useKanbanSendUpdate();
 
   useEffect(() => {
@@ -79,7 +80,9 @@ export default function KanbanStatusView() {
                     showAssignees
                     saving={savingIds.includes(t.id)}
                     sending={sendUpdate}
-                    onOpen={() => setEditingTask(t)}
+                    marked={markedId === t.id}
+                    onMark={() => setMarkedId(t.id)}
+                    onOpen={() => { setMarkedId(t.id); setEditingTask(t); }}
                     onDragStart={(e) => e.dataTransfer.setData('taskId', t.id)}
                   />
                 ))}

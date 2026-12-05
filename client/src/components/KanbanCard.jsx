@@ -19,8 +19,9 @@ const isTouch = () => typeof window !== 'undefined' && window.matchMedia?.('(hov
 // `saving`: the card was just moved and the server hasn't answered yet — it already sits in its
 // new column, dimmed, and can't be dragged again. `sending`: a WhatsApp update goes out with it.
 // `showStatus`: a pill with the task's status, for boards whose columns aren't statuses.
-// An overdue task (utils.js isOverdue) is red, with "באיחור" on its due date.
-export default function KanbanCard({ task, onDragStart, onOpen, showAssignees = false, showStatus = false, saving = false, sending = false }) {
+// `marked`: the card the user last clicked / opened / dragged, so they can find where they were
+// after closing the edit window (Haim, 2026-12-05). An overdue task (utils.js isOverdue) is red, with "באיחור" on its due date.
+export default function KanbanCard({ task, onDragStart, onOpen, showAssignees = false, showStatus = false, saving = false, sending = false, marked = false, onMark }) {
   const { statuses, statusLabel } = useAppContext();
   const overdue = isOverdue(task, statuses);
   const status = statuses.find((s) => s.key === task.status);
@@ -30,13 +31,13 @@ export default function KanbanCard({ task, onDragStart, onOpen, showAssignees = 
   return (
     <div
       draggable={!saving}
-      onDragStart={onDragStart}
+      onDragStart={(e) => { onMark?.(); onDragStart?.(e); }}
       onDoubleClick={saving ? undefined : onOpen}
-      onClick={saving ? undefined : () => isTouch() && onOpen?.()}
+      onClick={saving ? undefined : () => { onMark?.(); if (isTouch()) onOpen?.(); }}
       title="גרירה להעברה, לחיצה כפולה לפתיחה"
       className={`border rounded-lg p-2 sm:p-2.5 mb-2 break-words shadow-sm transition-shadow space-y-2 ${
         overdue ? 'bg-red-50 border-red-300' : 'bg-white'
-      } ${saving ? 'opacity-60 cursor-wait border-emerald-300' : 'cursor-move hover:shadow-md'}`}
+      } ${marked ? 'ring-2 ring-emerald-600 ring-offset-1 shadow-lg' : ''} ${saving ? 'opacity-60 cursor-wait border-emerald-300' : 'cursor-move hover:shadow-md'}`}
     >
       <div className="text-[15px] font-bold text-gray-900">
         {task.title}

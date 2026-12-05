@@ -28,7 +28,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
   const [recState, setRecState] = useState('idle'); // idle | recording | paused
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState('');
-  const [kind, setKind] = useState('meeting'); // recording is for meetings; tasks are created from inside a task (or after the summary)
+  const [kind, setKind] = useState(initialKind || 'meeting'); // 'meeting' (from פגישות) | 'tasks' (from the task views: a voice note that becomes tasks)
   const [users, setUsers] = useState([]);
   const [title, setTitle] = useState('');
   const [hint, setHint] = useState('');
@@ -336,6 +336,23 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
                 </>
               )}
 
+              {kind === 'tasks' && (
+                <>
+                  <p className="text-xs text-gray-500">מה שלא יוזכר בהקלטה יקבל את הערכים האלה (אפשר להשאיר ריק ולמלא אחר כך):</p>
+                  <label className="block text-sm">
+                    <span className="text-gray-700">אחראי כברירת מחדל</span>
+                    <select value={defaultAssignee} onChange={(e) => setDefaultAssignee(e.target.value)} className="mt-1 w-full border rounded px-2 py-1.5">
+                      <option value="">— ללא —</option>
+                      {users.map((u) => <option key={u.id} value={u.id}>{u.name}{u.id === user?.id ? ' (אני)' : ''}</option>)}
+                    </select>
+                  </label>
+                  <label className="block text-sm">
+                    <span className="text-gray-700">תאריך יעד כברירת מחדל</span>
+                    <input type="date" value={defaultDue} onChange={(e) => setDefaultDue(e.target.value)} className="mt-1 w-full border rounded px-2 py-1.5" />
+                  </label>
+                </>
+              )}
+
               {kind && (
                 <label className="block text-sm">
                   <span className="text-gray-700">הקשר שיעזור להבין (אופציונלי)</span>
@@ -347,9 +364,9 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
               )}
 
               <div className="flex justify-between">
-                <button onClick={() => { clearRecordingBackup(); setStep('record'); setKind('meeting'); setSeconds(0); }} className="px-3 py-2 text-sm text-gray-600 hover:underline">הקלט מחדש</button>
+                <button onClick={() => { clearRecordingBackup(); setStep('record'); setKind(initialKind || 'meeting'); setSeconds(0); }} className="px-3 py-2 text-sm text-gray-600 hover:underline">הקלט מחדש</button>
                 <button onClick={analyze} className="px-5 py-2 rounded-lg bg-teal-700 hover:bg-teal-600 disabled:opacity-40 text-white font-medium">
-                  צור סיכום
+                  {kind === 'meeting' ? 'צור סיכום' : 'צור משימות'}
                 </button>
               </div>
             </div>

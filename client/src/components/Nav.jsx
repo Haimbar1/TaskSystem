@@ -3,7 +3,6 @@ import { NavLink } from 'react-router-dom';
 import { useAppContext } from '../context/AppContext.jsx';
 import { api } from '../api.js';
 import TaskFormModal from './TaskFormModal.jsx';
-import RecorderModal from './RecorderModal.jsx';
 import SettingsMenu from './SettingsMenu.jsx';
 import AppSwitcher from './AppSwitcher.jsx';
 import ActingUserPicker from './ActingUserPicker.jsx';
@@ -19,7 +18,6 @@ function inIframe() {
 export default function Nav() {
   const { user, bumpRefresh } = useAppContext();
   const [showTaskForm, setShowTaskForm] = useState(false);
-  const [showRecorder, setShowRecorder] = useState(false);
 
   // Inside Monday the shared embed login stands in for the business admin (server tenantRoutes.js)
   const canManageUsers = user?.role === 'admin' || user?.is_super_admin || user?.is_embed;
@@ -89,14 +87,6 @@ export default function Nav() {
             {/* Shared Monday login: who's using this device, for the action log. */}
             {user?.is_embed && <ActingUserPicker />}
             <button
-              onClick={() => setShowRecorder(true)}
-              title="הקלטת ישיבה או הודעה קולית"
-              aria-label="הקלטה חדשה"
-              className="whitespace-nowrap px-3 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-sm font-medium shadow-sm transition-colors"
-            >
-              🎙 <span className="hidden sm:inline">הקלטה חדשה</span>
-            </button>
-            <button
               onClick={() => setShowTaskForm(true)}
               className="whitespace-nowrap px-2.5 sm:px-3 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-white text-sm font-medium transition-colors"
             >
@@ -119,7 +109,6 @@ export default function Nav() {
         </div>
       </nav>
 
-      {showRecorder && <RecorderModal onClose={() => setShowRecorder(false)} />}
       {showTaskForm && (
         <TaskFormModal
           onClose={() => setShowTaskForm(false)}

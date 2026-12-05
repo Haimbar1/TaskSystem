@@ -33,7 +33,7 @@ export default function MeetingsView() {
       subtitle="ישיבות שהוקלטו: סיכום, משתתפים ונקודות לביצוע"
       actions={
         <button onClick={() => setRecording(true)} className="px-3 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-sm font-medium">
-          🎙 הקלטה חדשה
+          🎙 הקלטת פגישה חדשה
         </button>
       }
     >
@@ -66,7 +66,7 @@ export default function MeetingsView() {
           </div>
         ))}
       </div>
-      {recording && <RecorderModal onClose={() => setRecording(false)} />}
+      {recording && <RecorderModal initialKind="meeting" onClose={() => setRecording(false)} />}
     </PageFrame>
   );
 }

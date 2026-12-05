@@ -91,10 +91,10 @@ export default function Nav() {
             <button
               onClick={() => setShowRecorder(true)}
               title="הקלטת ישיבה או הודעה קולית"
-              aria-label="הקלטה"
-              className="whitespace-nowrap px-2.5 sm:px-3 py-2 rounded-lg border border-white/20 text-sm text-white hover:bg-white/10 transition-colors"
+              aria-label="הקלטה חדשה"
+              className="whitespace-nowrap px-3 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-sm font-medium shadow-sm transition-colors"
             >
-              🎙
+              🎙 <span className="hidden sm:inline">הקלטה חדשה</span>
             </button>
             <button
               onClick={() => setShowTaskForm(true)}

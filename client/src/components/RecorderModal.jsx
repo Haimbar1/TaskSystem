@@ -5,6 +5,7 @@ import { useAppContext } from '../context/AppContext.jsx';
 import ActionItemsEditor from './ActionItemsEditor.jsx';
 import VoiceInput, { appendSpoken } from './VoiceInput.jsx';
 import { splitAudioFile, MAX_SINGLE } from '../lib/audioSplit.js';
+import { pickFromGoogleDrive } from '../lib/googleDrive.js';
 import { startRecordingJob } from '../lib/recordingJobs.js';
 import { backupChunk, clearRecordingBackup, findRecordingBackup } from '../lib/recordingBackup.js';
 
@@ -174,10 +175,29 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
     setRecState('idle');
   }
 
+  // A recording from Google Drive (Haim, 2026-12-05): connect, pick, download — then the same as a file
+  // chosen from the computer.
+  const [drive, setDrive] = useState(''); // '' | connecting | downloading
+  async function pickFromDrive() {
+    setError('');
+    try {
+      const f = await pickFromGoogleDrive(setDrive);
+      setDrive('');
+      if (f) await handleAudioFile(f);
+    } catch (err) {
+      setDrive('');
+      setError(err.message || 'לא הצלחנו להביא את ההקלטה מגוגל דרייב');
+    }
+  }
+
   async function pickFile(e) {
     const f = e.target.files?.[0];
     e.target.value = '';
     if (!f) return;
+    await handleAudioFile(f);
+  }
+
+  async function handleAudioFile(f) {
     setError('');
     const parts = await splitAudioFile(f.type ? f : new File([f], f.name, { type: 'audio/mp4' }));
     if (parts.some((p) => p.size > MAX_SINGLE)) {
@@ -315,8 +335,13 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
               {recState === 'idle' && (
                 <div className="pt-2 border-t">
                   <input ref={fileInput} type="file" accept="audio/*,.m4a,.mp3,.wav,.ogg,.webm,.aac,.mp4" onChange={pickFile} className="hidden" />
-                  <button onClick={() => fileInput.current.click()} className="px-4 py-2 rounded-lg border text-sm text-teal-700 hover:bg-teal-50">📁 העלאת קובץ הקלטה</button>
-                  <p className="text-xs text-gray-400 mt-1">m4a, mp3, wav, ogg, webm — עד 25MB</p>
+                  <div className="flex flex-wrap gap-2">
+                    <button onClick={() => fileInput.current.click()} disabled={!!drive} className="px-4 py-2 rounded-lg border text-sm text-teal-700 hover:bg-teal-50 disabled:opacity-50">📁 העלאת קובץ הקלטה</button>
+                    <button onClick={pickFromDrive} disabled={!!drive} className="px-4 py-2 rounded-lg border text-sm text-teal-700 hover:bg-teal-50 disabled:opacity-50">
+                      {drive === 'connecting' ? '⏳ מתחבר לגוגל דרייב…' : drive === 'downloading' ? '⏳ מוריד את ההקלטה…' : '☁️ מגוגל דרייב'}
+                    </button>
+                  </div>
+                  <p className="text-xs text-gray-400 mt-1">m4a, mp3, wav, ogg, webm — עד 25MB (גם מהמחשב וגם מגוגל דרייב)</p>
                 </div>
               )}
             </div>

@@ -50,6 +50,7 @@ function announceUpdate(saved) {
 export const helpFetch = (path, init = {}) => fetch(`${API_URL}${path}`, { credentials: 'include', ...init });
 
 export const api = {
+  getGoogleDriveConfig: () => request('/api/google-drive/config'),
   getTasks: (params = {}) => request(`/api/tasks?${new URLSearchParams(params)}`),
   getPendingTask: () => request('/api/tasks/pending-open'),
   // With send_update: true the server also sends the WhatsApp update ({ ...task, whatsappUpdate }).

@@ -117,9 +117,10 @@ export default function MeetingDetailView() {
       actions={<button onClick={() => navigate('/meetings')} className="text-sm text-teal-700 hover:underline">← כל הפגישות</button>}
     >
       <div className="space-y-5 max-w-3xl">
-        <div className="sticky top-0 z-10 -mt-1 flex justify-end">
+        {/* fixed to the screen (not sticky: the page frame clips overflow), so it is seen wherever the page is scrolled */}
+        <div className="fixed bottom-4 left-4 z-40">
           <span
-            className={`text-xs rounded-full px-3 py-1 border bg-white shadow-sm ${
+            className={`text-sm rounded-full px-4 py-2 border bg-white shadow-lg ${
               saveState === 'error' ? 'text-red-700 border-red-300' : saveState === 'saved' ? 'text-emerald-700 border-emerald-300' : 'text-gray-600'
             }`}
           >

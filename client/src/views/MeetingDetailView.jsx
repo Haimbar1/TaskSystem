@@ -172,10 +172,10 @@ export default function MeetingDetailView() {
           </button>
           <button
             disabled={busy}
-            onClick={() => window.confirm('למחוק את הפגישה? משימות שנוצרו ממנה יישארו.') && run(async () => { await api.deleteMeeting(id); navigate('/meetings'); })}
+            onClick={() => window.confirm('למחוק את הפגישה כולה (סיכום, משתתפים ותמלול)? משימות שנוצרו ממנה יישארו.') && run(async () => { await api.deleteMeeting(id); navigate('/meetings'); })}
             className="px-4 py-2 rounded-lg text-sm text-red-600 hover:bg-red-50 mr-auto"
           >
-            מחק
+            מחק את הפגישה
           </button>
         </div>
 

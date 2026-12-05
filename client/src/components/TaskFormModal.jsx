@@ -52,9 +52,8 @@ export default function TaskFormModal({ task, onClose, onSaved, onCreated, onDel
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  // A note typed in "הערות ביצוע" but not added with "הוסף הערה" would be lost on save.
-  const [hasUnaddedNote, setHasUnaddedNote] = useState(false);
-  const UNADDED_NOTE = 'כתבת הערת ביצוע ולא הוספת אותה — לחצי "הוסף הערה" (או מחקי את הטקסט) ואז שמרי.';
+  // What is typed in "הערות ביצוע" is saved as a note together with the task (no separate button).
+  const [noteDraft, setNoteDraft] = useState('');
 
   useEffect(() => {
     api
@@ -71,10 +70,6 @@ export default function TaskFormModal({ task, onClose, onSaved, onCreated, onDel
   function buildPayload() {
     if (!title.trim()) {
       setError('חובה להזין כותרת');
-      return null;
-    }
-    if (hasUnaddedNote) {
-      setError(UNADDED_NOTE);
       return null;
     }
     if (needsCreator && !createdBy) {
@@ -135,6 +130,7 @@ export default function TaskFormModal({ task, onClose, onSaved, onCreated, onDel
     }
     onClose();
     const name = title.trim();
+    const note = noteDraft.trim();
     const files = isEdit ? [] : pendingFiles.map((p) => p.file);
     // The server sends the WhatsApp update within the save itself, so it isn't lost when the page
     // closes right after (a phone, or the uploads below taking a while).
@@ -145,6 +141,14 @@ export default function TaskFormModal({ task, onClose, onSaved, onCreated, onDel
           window.dispatchEvent(new CustomEvent('task-save-failed', {
             detail: `המשימה "${name}" נשמרה, אבל שליחת העדכון בוואטסאפ נכשלה: ${saved.whatsappUpdate.error}`,
           }));
+        }
+        // The typed execution note is saved with the task (it goes out on WhatsApp as a note does)
+        if (note) {
+          await api.addTaskNote(saved.id, note).catch((err) => {
+            window.dispatchEvent(new CustomEvent('task-save-failed', {
+              detail: `המשימה "${name}" נשמרה, אבל הערת הביצוע לא נשמרה: ${err.message}`,
+            }));
+          });
         }
         // A new task's files go up before the views reload, so its thumbnail is there.
         const failed = [];
@@ -168,7 +172,7 @@ export default function TaskFormModal({ task, onClose, onSaved, onCreated, onDel
   }
 
   function handleCancel() {
-    if (hasUnaddedNote && !window.confirm('יש הערת ביצוע שלא נוספה. לסגור בלי לשמור אותה?')) return;
+    if (noteDraft.trim() && !window.confirm('יש הערת ביצוע שלא נשמרה. לסגור בלי לשמור אותה?')) return;
     if (pendingFiles.length && !window.confirm('הקבצים שצורפו יישמרו רק עם יצירת המשימה. לסגור בלי ליצור אותה?')) return;
     onClose();
   }
@@ -442,11 +446,7 @@ export default function TaskFormModal({ task, onClose, onSaved, onCreated, onDel
           )}
         </div>
 
-        {isEdit ? (
-          <TaskNotes taskId={task.id} onDraftChange={setHasUnaddedNote} />
-        ) : (
-          <p className="text-xs text-gray-400">הערות ביצוע אפשר להוסיף אחרי יצירת המשימה.</p>
-        )}
+        <TaskNotes taskId={isEdit ? task.id : null} draft={noteDraft} setDraft={setNoteDraft} />
         <TaskAttachments
           taskId={task?.id}
           pending={pendingFiles}

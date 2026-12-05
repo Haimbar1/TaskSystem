@@ -15,18 +15,14 @@ function formatTime(value) {
   });
 }
 
-// onDraftChange tells the form whether a note was typed but not added yet (it then won't save).
-export default function TaskNotes({ taskId, onDraftChange }) {
+// No "add note" button (Haim, 2026-12-05): what is typed here is saved as a note together with the
+// task, by "שמור" / "צור משימה" (TaskFormModal). `draft` / `setDraft` live in the form.
+export default function TaskNotes({ taskId, draft, setDraft }) {
   const [notes, setNotes] = useState(null);
-  const [draft, setDraft] = useState('');
-
-  useEffect(() => {
-    onDraftChange?.(draft.trim() !== '');
-  }, [draft]);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
+    if (!taskId) return;
     api
       .getTaskNotes(taskId)
       .then(setNotes)
@@ -35,21 +31,6 @@ export default function TaskNotes({ taskId, onDraftChange }) {
         setError('לא ניתן לטעון את ההערות');
       });
   }, [taskId]);
-
-  async function add() {
-    if (!draft.trim()) return;
-    setSaving(true);
-    setError('');
-    try {
-      const note = await api.addTaskNote(taskId, draft);
-      setNotes((prev) => [...(prev || []), note]);
-      setDraft('');
-    } catch (err) {
-      setError(err.message || 'שגיאה בשמירת ההערה');
-    } finally {
-      setSaving(false);
-    }
-  }
 
   return (
     <div>
@@ -77,17 +58,7 @@ export default function TaskNotes({ taskId, onDraftChange }) {
         onChange={(e) => setDraft(e.target.value)}
         placeholder="מה נעשה, מה נשאר, מה חשוב לדעת…"
       />
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-xs text-gray-400">שם הכותב, התאריך והשעה נוספים אוטומטית.</p>
-        <button
-          type="button"
-          onClick={add}
-          disabled={saving || !draft.trim()}
-          className="px-3 py-1.5 rounded-lg border border-emerald-600 text-emerald-700 text-sm disabled:opacity-40"
-        >
-          {saving ? 'שומר…' : 'הוסף הערה'}
-        </button>
-      </div>
+      <p className="text-xs text-gray-400 mt-0.5">ההערה נשמרת עם לחיצה על "שמור". שם הכותב, התאריך והשעה נוספים אוטומטית.</p>
       {error && <p className="text-red-600 text-sm mt-1">{error}</p>}
     </div>
   );

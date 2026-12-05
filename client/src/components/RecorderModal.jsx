@@ -122,7 +122,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
       if (got.length) pieces.current.push(new Blob(got, { type: r.mimeType || 'audio/webm' }));
       if (finishing.current) {
         stream.current.getTracks().forEach((t) => t.stop());
-        setStep('questions');
+        goOn();
       } else {
         startPiece();
       }
@@ -160,7 +160,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
     uploaded.current = [];
     setSeconds(0);
     setBackup(null);
-    setStep('questions');
+    goOn();
   }
   function discardBackup() {
     clearRecordingBackup();
@@ -186,7 +186,14 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
     pieces.current = parts;
     uploaded.current = [];
     setSeconds(0);
-    setStep('questions');
+    goOn();
+  }
+
+  // After the audio is ready: a meeting asks its questions (name, participants); a task recording
+  // goes straight on to analysis — nothing to ask, the person reviews the task afterwards (Haim, 2026-12-05).
+  function goOn() {
+    if (initialKind === 'tasks') analyze();
+    else setStep('questions');
   }
 
   // Upload, transcription and summary run in the background (lib/recordingJobs.js, shown by

@@ -73,7 +73,7 @@ export default function RecordingJobsToast() {
               )}
               {j.state === 'done' && (
                 <div className="mt-2 flex items-center gap-3">
-                  <span className="text-xs text-emerald-700">{j.kind === 'meeting' ? 'הסיכום מוכן' : 'המשימות מוכנות לבדיקה'}</span>
+                  <span className="text-xs text-emerald-700">{j.kind === 'meeting' ? 'הסיכום מוכן' : 'המשימה מוכנה לבדיקה'}</span>
                   <button
                     onClick={() => {
                       if (j.kind === 'meeting') {
@@ -85,7 +85,7 @@ export default function RecordingJobsToast() {
                     }}
                     className="px-3 py-1 rounded bg-teal-700 text-white text-xs"
                   >
-                    {j.kind === 'meeting' ? 'פתח את הפגישה' : 'בדוק משימות'}
+                    {j.kind === 'meeting' ? 'פתח את הפגישה' : 'בדוק את המשימה'}
                   </button>
                   <button onClick={() => close(j.key)} className="text-xs text-gray-400 ms-auto">סגור</button>
                 </div>

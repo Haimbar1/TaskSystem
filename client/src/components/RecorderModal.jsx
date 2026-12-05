@@ -280,7 +280,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
                 </div>
               )}
               {initialKind === 'tasks' ? (
-                <div className="text-sm text-gray-600 space-y-1">
+                <div className="text-sm text-gray-600 space-y-1 text-right">
                   <p>תארו את המשימה בקול. אפשר להגיד:</p>
                   <ul className="list-disc ps-5 space-y-0.5">
                     <li><b>למי</b> המשימה ("המשימה היא לחיים ולמשה")</li>
@@ -290,7 +290,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
                   <p>בסוף ההקלטה תוכלו לבדוק ולשנות הכול לפני שהמשימה נוצרת.</p>
                 </div>
               ) : (
-                <p className="text-sm text-gray-600">הקליטו את הפגישה. אחרי ההקלטה נשאל מי השתתף, ותקבלו סיכום ותמלול.</p>
+                <p className="text-sm text-gray-600 text-right">הקליטו את הפגישה. אחרי ההקלטה נשאל מי השתתף, ותקבלו סיכום ותמלול.</p>
               )}
               <div className="text-3xl font-mono text-gray-800">{fmt(seconds)}</div>
               {recState === 'recording' && <div className="text-red-600 text-sm animate-pulse">● מקליט</div>}

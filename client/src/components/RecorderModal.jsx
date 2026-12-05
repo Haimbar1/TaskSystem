@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAppContext } from '../context/AppContext.jsx';
 import ActionItemsEditor from './ActionItemsEditor.jsx';
+import VoiceInput, { appendSpoken } from './VoiceInput.jsx';
 import { splitAudioFile, MAX_SINGLE } from '../lib/audioSplit.js';
 import { startRecordingJob } from '../lib/recordingJobs.js';
 import { backupChunk, clearRecordingBackup, findRecordingBackup } from '../lib/recordingBackup.js';
@@ -330,7 +331,10 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
                 <>
                   <label className="block text-sm">
                     <span className="text-gray-700">שם הישיבה (אפשר להשאיר ריק, יוצע אוטומטית)</span>
-                    <input value={title} onChange={(e) => setTitle(e.target.value)} className="mt-1 w-full border rounded px-2 py-1.5" />
+                    <div className="mt-1 flex gap-2 items-center">
+                      <input value={title} onChange={(e) => setTitle(e.target.value)} className="w-full border rounded px-2 py-1.5" />
+                      <VoiceInput onText={(t) => setTitle((v) => appendSpoken(v, t))} />
+                    </div>
                   </label>
                   <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" checked={noTasks} onChange={(e) => setNoTasks(e.target.checked)} />
@@ -378,7 +382,10 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
               {kind && (
                 <label className="block text-sm">
                   <span className="text-gray-700">הקשר שיעזור להבין (אופציונלי)</span>
-                  <input value={hint} onChange={(e) => setHint(e.target.value)} placeholder="למשל: ישיבת צוות מכירות, נושא הלקוח X" className="mt-1 w-full border rounded px-2 py-1.5" />
+                  <div className="mt-1 flex gap-2 items-center">
+                    <input value={hint} onChange={(e) => setHint(e.target.value)} placeholder="למשל: ישיבת צוות מכירות, נושא הלקוח X" className="w-full border rounded px-2 py-1.5" />
+                    <VoiceInput onText={(t) => setHint((v) => appendSpoken(v, t))} />
+                  </div>
                 </label>
               )}
 

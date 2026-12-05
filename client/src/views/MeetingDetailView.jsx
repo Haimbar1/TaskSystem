@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { useAppContext } from '../context/AppContext.jsx';
 import PageFrame from '../components/PageFrame.jsx';
 import ActionItemsEditor from '../components/ActionItemsEditor.jsx';
+import VoiceInput, { appendSpoken } from '../components/VoiceInput.jsx';
 
 const toDate = (v) => (v ? String(v).slice(0, 10) : null);
 
@@ -62,10 +63,13 @@ export default function MeetingDetailView() {
 
         <label className="block text-sm">
           <span className="text-gray-700">כותרת</span>
-          <input value={m.title} onChange={(e) => set({ title: e.target.value })} className="mt-1 w-full border rounded px-2 py-1.5" />
+          <div className="mt-1 flex gap-2 items-center">
+            <input value={m.title} onChange={(e) => set({ title: e.target.value })} className="w-full border rounded px-2 py-1.5" />
+            <VoiceInput onText={(t) => set({ title: appendSpoken(m.title, t) })} />
+          </div>
         </label>
         <label className="block text-sm">
-          <span className="text-gray-700">סיכום</span>
+          <span className="text-gray-700">סיכום</span> <VoiceInput onText={(t) => set({ summary: appendSpoken(m.summary, t) })} />
           <textarea value={m.summary} onChange={(e) => set({ summary: e.target.value })} rows={16} className="mt-1 w-full border rounded px-2 py-1.5" />
         </label>
 

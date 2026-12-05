@@ -13,6 +13,7 @@ import whatsappWebhookRoutes from './routes/whatsappWebhookRoutes.js';
 import openTaskRoutes from './routes/openTaskRoutes.js';
 import helpRoutes from './routes/helpRoutes.js';
 import meetingRoutes from './routes/meetingRoutes.js';
+import dictationRoutes from './routes/dictationRoutes.js';
 import { requireAuth } from './middleware/requireAuth.js';
 import { requireTenant } from './middleware/tenant.js';
 import { dropStaleEmbedSession } from './embed.js';
@@ -68,6 +69,8 @@ app.use('/api/open', openTaskRoutes);
 app.use('/api/tasks', requireAuth, requireTenant, taskRoutes);
 // Recorded meetings and voice notes → summary, tasks, WhatsApp (routes/meetingRoutes.js)
 app.use('/api/meetings', requireAuth, requireTenant, meetingRoutes);
+// Voice input for any text field (the microphone button): short audio in, text out
+app.use('/api/dictation', requireAuth, requireTenant, dictationRoutes);
 app.use('/api/users', requireAuth, requireTenant, userRoutes);
 // The help assistant (asks the CRM's help service — see routes/helpRoutes.js)
 app.use('/api/help', requireAuth, requireTenant, helpRoutes);

@@ -5,6 +5,7 @@ import { PRIORITY_LABELS, STATUS_COLOR_OPTIONS } from '../constants.js';
 import { toDateInputValue } from '../utils.js';
 import { getActingUserId, setActingUserId } from '../actingUser.js';
 import TaskNotes from './TaskNotes.jsx';
+import VoiceInput, { appendSpoken } from './VoiceInput.jsx';
 import TaskAttachments, { uploadAttachment } from './TaskAttachments.jsx';
 import AssigneePicker from './AssigneePicker.jsx';
 import { isDoneLine, isItemLine, isLegacyList, hasItems, lineText, toggleLine, toggleItems, typedMarks } from '../descriptionLines.js';
@@ -306,6 +307,7 @@ export default function TaskFormModal({ task, onClose, onSaved, onCreated, onDel
 
         <div>
           <label className="block text-sm mb-1">כותרת</label>
+          <div className="flex gap-2 items-center">
           <input
             className="w-full border rounded p-2"
             value={title}
@@ -314,11 +316,21 @@ export default function TaskFormModal({ task, onClose, onSaved, onCreated, onDel
             // a new one still starts in its title, since that's typed first.
             autoFocus={!isEdit || !window.matchMedia?.('(hover: none)').matches}
           />
+          <VoiceInput onText={(t) => setTitle((v) => appendSpoken(v, t))} />
+          </div>
         </div>
 
         <div>
           <div className="flex items-center justify-between gap-2 mb-1">
-            <label className="block text-sm">תיאור</label>
+            <div className="flex items-center gap-2">
+              <label className="block text-sm">תיאור</label>
+              <VoiceInput
+                onText={(t) => {
+                  setDescription((d) => appendSpoken(d, t));
+                  editText();
+                }}
+              />
+            </div>
             {showText && (
               <button
                 type="button"

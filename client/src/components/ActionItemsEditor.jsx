@@ -1,6 +1,8 @@
 // The action items of a meeting / voice note: title, assignee and due date per row. What the
 // recording didn't say (no assignee, no date) is highlighted so the person fills it in before the
 // tasks are created. A checkbox per row (it.skip, kept only here) leaves that point out of the tasks.
+import VoiceInput, { appendSpoken } from './VoiceInput.jsx';
+
 export default function ActionItemsEditor({ items, users, onChange, disabled = false }) {
   const set = (i, patch) => onChange(items.map((it, j) => (j === i ? { ...it, ...patch } : it)));
   const remove = (i) => onChange(items.filter((_, j) => j !== i));
@@ -29,6 +31,7 @@ export default function ActionItemsEditor({ items, users, onChange, disabled = f
                 className="flex-1 border rounded px-2 py-1 text-sm"
                 placeholder="מה צריך לעשות"
               />
+              {!locked && <VoiceInput onText={(t) => set(i, { title: appendSpoken(it.title, t) })} />}
               {it.task_id ? (
                 <span className="text-xs text-emerald-700 self-center whitespace-nowrap">✓ נוצרה משימה</span>
               ) : (

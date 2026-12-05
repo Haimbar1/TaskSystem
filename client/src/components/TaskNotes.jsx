@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
+import VoiceInput, { appendSpoken } from './VoiceInput.jsx';
 
 // "הערות ביצוע" in the task form (server/src/services/taskNotes.js): each note shows who wrote it
 // and when — the server signs it, nobody types that in.
@@ -52,7 +53,10 @@ export default function TaskNotes({ taskId, onDraftChange }) {
 
   return (
     <div>
-      <label className="block text-sm mb-1">הערות ביצוע</label>
+      <div className="flex items-center gap-2 mb-1">
+        <label className="block text-sm">הערות ביצוע</label>
+        <VoiceInput onText={(t) => setDraft((d) => appendSpoken(d, t))} />
+      </div>
       {notes?.length > 0 && (
         <div className="border rounded p-2 mb-2 max-h-56 overflow-y-auto space-y-2 bg-gray-50">
           {notes.map((n) => (

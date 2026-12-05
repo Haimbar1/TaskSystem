@@ -9,7 +9,9 @@ const SUMMARY_MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5';
 
 export class MissingKeyError extends Error {}
 
-export async function transcribe(tenantId, buffer, mime = 'audio/webm') {
+// opts.language (e.g. 'he'): the language is known (dictation into a field), so Whisper is told and the
+// text is not translated. Without it the language is detected (meetings in any language).
+export async function transcribe(tenantId, buffer, mime = 'audio/webm', opts = {}) {
   const key = await getVaultSecret(tenantId, 'OPENAI_API_KEY', { accept: (k) => k.startsWith('sk-') && !k.startsWith('sk-ant-') });
   if (!key) {
     const why = await explainMissingSecret(tenantId, 'OPENAI_API_KEY').catch(() => '');
@@ -29,6 +31,7 @@ export async function transcribe(tenantId, buffer, mime = 'audio/webm') {
     const form = new FormData();
     form.append('file', new Blob([buffer], { type: mime }), `recording.${ext}`);
     form.append('model', TRANSCRIBE_MODEL);
+    if (opts.language) form.append('language', opts.language);
     // no forced language: Whisper detects it, so speech in another language is transcribed properly
     // and translated to Hebrew below (forcing 'he' turned foreign speech into gibberish)
     form.append('response_format', 'verbose_json');
@@ -55,7 +58,7 @@ export async function transcribe(tenantId, buffer, mime = 'audio/webm') {
   }
   const text = String(data.text || '').trim();
   const lang = String(data.language || '').toLowerCase();
-  if (!text || !lang || lang === 'hebrew' || lang === 'he') return text;
+  if (opts.language || !text || !lang || lang === 'hebrew' || lang === 'he') return text;
   return await translateToHebrew(tenantId, text, lang);
 }
 

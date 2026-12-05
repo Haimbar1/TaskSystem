@@ -14,12 +14,19 @@ import ArchivedBadge from '../components/ArchivedBadge.jsx';
 
 // TODO: per-column filtering (the spec asks for sort + filter on every
 // column) — only sorting is wired up so far.
+// The row the user last clicked keeps the hover shade (a bit darker) plus a green bar on its start
+// edge, so after closing the edit window they can see where they were (Haim, 2026-12-05).
+const MARKED_ROW =
+  '[&>td]:shadow-[inset_0_0_0_999px_rgba(0,0,0,0.09)] [&:hover>td]:shadow-[inset_0_0_0_999px_rgba(0,0,0,0.09)] ' +
+  '[&>td:first-child]:shadow-[inset_-5px_0_0_0_#059669,inset_0_0_0_999px_rgba(0,0,0,0.09)] [&:hover>td:first-child]:shadow-[inset_-5px_0_0_0_#059669,inset_0_0_0_999px_rgba(0,0,0,0.09)] font-medium';
+
 export default function TableView() {
   const { refreshKey, statusLabel, statuses, filters } = useAppContext();
   const [tasks, setTasks] = useState([]);
   const [users, setUsers] = useState([]);
   const [sort, setSort] = useState({ col: 'created_at', dir: 'desc' });
   const [editingTask, setEditingTask] = useState(null);
+  const [markedId, setMarkedId] = useState(null); // the row last clicked / opened, stays shaded
 
   useEffect(() => {
     api.getTasks({ sort: sort.col, dir: sort.dir, ...filterParams(filters) }).then(setTasks).catch(console.error);
@@ -88,8 +95,8 @@ export default function TableView() {
         {tasks.map((t) => (
           <div
             key={t.id}
-            onClick={() => setEditingTask(t)}
-            className={`border rounded-lg p-3 space-y-1.5 cursor-pointer ${rowColor(t) || 'bg-white'}`}
+            onClick={() => { setMarkedId(t.id); setEditingTask(t); }}
+            className={`border rounded-lg p-3 space-y-1.5 cursor-pointer ${rowColor(t) || 'bg-white'} ${markedId === t.id ? 'ring-2 ring-emerald-600' : ''}`}
           >
             <div className="flex items-start gap-2">
               <div className="flex-1 min-w-0 text-right font-medium text-emerald-700 break-words">
@@ -141,10 +148,10 @@ export default function TableView() {
             // A click anywhere on the row opens the task, except on its people (Haim, 2026-11-04)
             <tr
               key={t.id}
-              onClick={() => setEditingTask(t)}
+              onClick={() => { setMarkedId(t.id); setEditingTask(t); }}
               // Hover shade as a shadow on the cells — a filter (brightness) on the row would make it
               // the frame for the assignee list's fixed position, and the list would vanish in it.
-              className={`group border-b cursor-pointer [&:hover>td]:shadow-[inset_0_0_0_999px_rgba(0,0,0,0.05)] ${rowColor(t)}`}
+              className={`group border-b cursor-pointer [&:hover>td]:shadow-[inset_0_0_0_999px_rgba(0,0,0,0.05)] ${rowColor(t)} ${markedId === t.id ? MARKED_ROW : ''}`}
             >
               <td className="p-2">
                 <span className="text-emerald-700 group-hover:underline">{t.title}</span>

@@ -76,8 +76,10 @@ router.post('/analyze', async (req, res) => {
     );
     const found = await analyze(req.tenantId, transcript, { kind, userNames: users.map((u) => u.name), hint, noTasks: kind === 'meeting' && !!no_tasks });
     const items = (kind === 'meeting' && no_tasks ? [] : found.items).map((i) => {
-      const u = matchUser(i.assignee_name, users);
-      return { title: i.title, description: i.description, assignee_user_id: u?.id || null, due_date: i.due_date };
+      // a task can have several people in charge ("לחיים ולמשה"): all that match are kept for the review of a
+      // voice note; a meeting's point keeps one assignee (the first)
+      const ids = [...new Set(i.assignee_names.map((n) => matchUser(n, users)?.id).filter(Boolean))];
+      return { title: i.title, description: i.description, assignee_user_id: ids[0] || null, assignee_user_ids: kind === 'tasks' ? ids : undefined, due_date: i.due_date };
     });
     if (kind === 'tasks') {
       for (const id of ids) await finishUpload(req.tenantId, id);
@@ -181,7 +183,7 @@ router.post('/create-tasks', async (req, res) => {
         title,
         description: it.description || null,
         due_date: /^\d{4}-\d{2}-\d{2}$/.test(it.due_date || '') ? it.due_date : null,
-        assignee_ids: it.assignee_user_id && valid.has(it.assignee_user_id) ? [it.assignee_user_id] : [],
+        assignee_ids: (Array.isArray(it.assignee_user_ids) ? it.assignee_user_ids : [it.assignee_user_id]).filter((x) => x && valid.has(x)),
       });
       created.push(task);
       if (meeting_id && isUuid(it.id)) {

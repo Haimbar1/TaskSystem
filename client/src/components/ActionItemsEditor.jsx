@@ -1,6 +1,7 @@
 // The action items of a meeting / voice note: title, assignee and due date per row. What the
 // recording didn't say (no assignee, no date) is highlighted so the person fills it in before the
 // tasks are created. A checkbox per row (it.skip, kept only here) leaves that point out of the tasks.
+import AssigneePicker from './AssigneePicker.jsx';
 import VoiceInput, { appendSpoken } from './VoiceInput.jsx';
 
 export default function ActionItemsEditor({ items, users, onChange, disabled = false }) {
@@ -41,6 +42,12 @@ export default function ActionItemsEditor({ items, users, onChange, disabled = f
               )}
             </div>
             <div className="flex flex-wrap gap-2">
+              {Array.isArray(it.assignee_user_ids) ? (
+                // a voice-note task: one or more people in charge
+                <span className={`rounded ${it.assignee_user_ids.length ? '' : `border ${missing}`}`}>
+                  <AssigneePicker users={users} selectedIds={it.assignee_user_ids} onChange={(ids) => set(i, { assignee_user_ids: ids })} block />
+                </span>
+              ) : (
               <select
                 value={it.assignee_user_id || ''}
                 disabled={locked}
@@ -52,6 +59,7 @@ export default function ActionItemsEditor({ items, users, onChange, disabled = f
                   <option key={u.id} value={u.id}>{u.name}</option>
                 ))}
               </select>
+              )}
               <input
                 type="date"
                 value={it.due_date || ''}

@@ -18,6 +18,8 @@ export default function RecordingJobsToast() {
       const d = e.detail;
       setJobs((prev) => ({ ...prev, [d.key]: d }));
       if (d.state === 'done' && d.kind === 'meeting') bumpRefresh?.(); // the meetings list shows it
+      // a task recording: its review window opens by itself when the text is ready (no button to press)
+      if (d.state === 'done' && d.kind === 'tasks') setReview(d);
     }
     window.addEventListener('recording-job', onJob);
     return () => window.removeEventListener('recording-job', onJob);

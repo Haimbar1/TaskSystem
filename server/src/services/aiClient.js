@@ -137,10 +137,10 @@ export async function analyze(tenantId, transcript, { kind, userNames = [], toda
     'אתה עוזר שמנתח תמלול (בעברית, או מתורגם לעברית) של ' + (kind === 'meeting' ? 'ישיבה' : 'הודעה קולית עם דברים לעשות') + '.',
     `היום יום ${weekday}, ${toIsoDate(today)}. המר תאריכים יחסיים ("עד יום חמישי", "בשבוע הבא") לתאריך מדויק YYYY-MM-DD.`,
     'אל תמציא: אם האחראי או התאריך לא נאמרו במפורש, החזר null.',
-    userNames.length ? `שמות המשתמשים במערכת: ${userNames.join(', ')}. ב-assignee_name החזר את השם כפי שהוא ברשימה, אם הוזכר.` : '',
+    userNames.length ? `שמות המשתמשים במערכת: ${userNames.join(', ')}. ב-assignee_names החזר את השמות כפי שהם ברשימה, לכל מי שהוזכר כאחראי על המשימה (יכולים להיות כמה: "לחיים ולמשה" = שני שמות). שם פרטי בלבד ("משה") — החזר את השם המלא מהרשימה.` : '',
     hint ? `הקשר מהמשתמש: ${hint}` : '',
     'החזר JSON בלבד, בלי טקסט נוסף, במבנה:',
-    '{"title": string, "summary": string, "participants": [string], "items": [{"title": string, "description": string, "assignee_name": string|null, "due_date": string|null}]}',
+    '{"title": string, "summary": string, "participants": [string], "items": [{"title": string, "description": string, "assignee_names": [string], "due_date": string|null}]}',
     kind === 'meeting'
       ? 'summary: סיכום מובנה כטקסט רגיל (בלי markdown, בלי כוכביות), עם הכותרות האלה בדיוק, כל כותרת בשורה משלה ואחריה נקודון "• " לכל סעיף, ושורה ריקה בין הפרקים:\n' +
         'תקציר מנהלים: 2 עד 3 משפטים בלבד, מה היה העיקר והתוצאה.\n' +
@@ -177,7 +177,7 @@ export async function analyze(tenantId, transcript, { kind, userNames = [], toda
       .map((i) => ({
         title: clean(i.title),
         description: clean(i.description) || '',
-        assignee_name: clean(i.assignee_name),
+        assignee_names: (Array.isArray(i.assignee_names) ? i.assignee_names : [i.assignee_name]).map(clean).filter(Boolean),
         due_date: /^\d{4}-\d{2}-\d{2}$/.test(i.due_date || '') ? i.due_date : null,
       }))
       .filter((i) => i.title),

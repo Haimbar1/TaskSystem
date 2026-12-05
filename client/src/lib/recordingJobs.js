@@ -79,7 +79,7 @@ async function run(job) {
             // what the recording didn't say gets the defaults from the questions
             items: r.items.map((it) => ({
               ...it,
-              assignee_user_id: it.assignee_user_id || job.defaultAssignee || null,
+              assignee_user_ids: it.assignee_user_ids?.length ? it.assignee_user_ids : job.defaultAssignee ? [job.defaultAssignee] : [],
               due_date: it.due_date || job.defaultDue || null,
             })),
           };

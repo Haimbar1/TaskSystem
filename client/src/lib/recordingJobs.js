@@ -70,7 +70,6 @@ async function run(job) {
       title: job.title,
       hint: job.hint,
       participants: job.participants,
-      no_tasks: job.kind === 'meeting' && job.noTasks,
     });
     job.result =
       job.kind === 'meeting'

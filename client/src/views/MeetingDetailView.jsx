@@ -51,6 +51,18 @@ export default function MeetingDetailView() {
   const guests = m.participants.filter((p) => !p.user_id);
   const pending = m.items.filter((i) => !i.task_id && !i.skip && i.title.trim());
 
+  // the unchecked points stay in the meeting but don't become tasks (saving gives them new ids: matched by title)
+  const createTasks = () =>
+    run(async () => {
+      const skipped = new Set(m.items.filter((i) => i.skip).map((i) => i.title.trim()));
+      await save();
+      const cur = await api.getMeeting(id);
+      const r = await api.createTasksFromItems({ meeting_id: id, items: cur.items.filter((i) => !i.task_id && !skipped.has(i.title.trim())) });
+      bumpRefresh();
+      load(await api.getMeeting(id));
+      setMsg(`נוצרו ${r.created} משימות${r.failed.length ? `, ${r.failed.length} נכשלו` : ''}`);
+    });
+
   return (
     <PageFrame
       title={m.title || 'ישיבה'}
@@ -94,28 +106,45 @@ export default function MeetingDetailView() {
           <button onClick={() => set({ participants: [...m.participants, { user_id: null, name: '', phone: '' }] })} className="text-sm text-teal-700 hover:underline mt-1">+ אורח מחוץ למערכת</button>
         </div>
 
-        <div className="text-sm">
-          <div className="text-gray-700 mb-1">נקודות לביצוע ומעקב</div>
-          <p className="text-xs text-gray-500 mb-2">שדות צהובים לא זוהו בהקלטה. אפשר להשלים כאן לפני יצירת המשימות.</p>
-          <ActionItemsEditor items={m.items} users={users} onChange={(items) => set({ items })} disabled={busy} />
-        </div>
+        {m.items.length === 0 ? (
+          <button
+            type="button"
+            onClick={() => set({ items: [{ title: '', description: '', assignee_user_id: null, due_date: null }] })}
+            className="text-sm text-teal-700 hover:underline"
+          >
+            + הוסף משימה מהישיבה (לא זוהו משימות בהקלטה)
+          </button>
+        ) : (
+          <div className="text-sm">
+            <div className="text-gray-700 mb-1">נקודות לביצוע ומעקב</div>
+            {pending.length > 0 && (
+              <div className="mb-2 rounded-lg border border-emerald-300 bg-emerald-50 p-3">
+                <div className="font-medium text-emerald-900">זוהו {pending.length} משימות בישיבה. ליצור אותן?</div>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button disabled={busy} onClick={createTasks} className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-sm font-medium">
+                    כן, צור משימות
+                  </button>
+                  <button
+                    disabled={busy}
+                    onClick={() => run(async () => { set({ items: m.items.filter((i) => i.task_id) }); await api.updateMeeting(id, { title: m.title, summary: m.summary, participants: m.participants, items: m.items.filter((i) => i.task_id) }); load(await api.getMeeting(id)); })}
+                    className="px-3 py-1.5 rounded-lg border bg-white text-sm"
+                  >
+                    לא, בלי משימות
+                  </button>
+                </div>
+                <p className="text-xs text-gray-500 mt-1">אפשר גם לערוך למטה, או לבטל סימון בנקודות שלא צריך.</p>
+              </div>
+            )}
+            <p className="text-xs text-gray-500 mb-2">שדות צהובים לא זוהו בהקלטה. אפשר להשלים כאן לפני יצירת המשימות.</p>
+            <ActionItemsEditor items={m.items} users={users} onChange={(items) => set({ items })} disabled={busy} />
+          </div>
+        )}
 
         <div className="flex flex-wrap gap-2 pt-2 border-t">
           <button disabled={busy} onClick={() => run(save, 'נשמר')} className="px-4 py-2 rounded-lg border text-sm">שמור</button>
           <button
             disabled={busy || !pending.length}
-            onClick={() =>
-              run(async () => {
-                // the unchecked points stay in the meeting but don't become tasks (saving gives them new ids: matched by title)
-                const skipped = new Set(m.items.filter((i) => i.skip).map((i) => i.title.trim()));
-                await save();
-                const cur = await api.getMeeting(id);
-                const r = await api.createTasksFromItems({ meeting_id: id, items: cur.items.filter((i) => !i.task_id && !skipped.has(i.title.trim())) });
-                bumpRefresh();
-                load(await api.getMeeting(id));
-                setMsg(`נוצרו ${r.created} משימות${r.failed.length ? `, ${r.failed.length} נכשלו` : ''}`);
-              })
-            }
+            onClick={createTasks}
             className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-sm font-medium"
           >
             צור {pending.length} משימות

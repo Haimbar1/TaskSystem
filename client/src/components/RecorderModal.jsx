@@ -28,12 +28,11 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
   const [recState, setRecState] = useState('idle'); // idle | recording | paused
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState('');
-  const [kind, setKind] = useState(initialKind); // 'meeting' | 'tasks'
+  const [kind, setKind] = useState('meeting'); // recording is for meetings; tasks are created from inside a task (or after the summary)
   const [users, setUsers] = useState([]);
   const [title, setTitle] = useState('');
   const [hint, setHint] = useState('');
-  const [noTasks, setNoTasks] = useState(false); // a meeting: the summary only, no action items
-  const [picked, setPicked] = useState([]); // user ids
+    const [picked, setPicked] = useState([]); // user ids
   const [guests, setGuests] = useState([]); // { name, phone }
   const [defaultAssignee, setDefaultAssignee] = useState('');
   const [defaultDue, setDefaultDue] = useState('');
@@ -206,7 +205,6 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
       title: title.trim(),
       hint,
       participants,
-      noTasks,
       defaultAssignee,
       defaultDue,
       backupId: session.current,
@@ -307,26 +305,6 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
 
           {step === 'questions' && (
             <div className="space-y-4">
-              <div>
-                <div className="text-sm font-medium text-gray-700 mb-2">מה זו ההקלטה?{seconds > 0 && ` (${fmt(seconds)})`}</div>
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    ['meeting', '👥 ישיבה', 'סיכום, משתתפים ונקודות לביצוע. נשמרת ברשימת הפגישות'],
-                    ['tasks', '✅ משימות', 'הודעה קולית שהופכת למשימות בלבד, בלי רשומת ישיבה'],
-                  ].map(([k, label, desc]) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => setKind(k)}
-                      className={`text-right border rounded-lg p-3 ${kind === k ? 'border-teal-600 bg-teal-50' : 'hover:bg-gray-50'}`}
-                    >
-                      <div className="font-medium text-sm">{label}</div>
-                      <div className="text-xs text-gray-500 mt-1">{desc}</div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
               {kind === 'meeting' && (
                 <>
                   <label className="block text-sm">
@@ -335,10 +313,6 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
                       <input value={title} onChange={(e) => setTitle(e.target.value)} className="w-full border rounded px-2 py-1.5" />
                       <VoiceInput onText={(t) => setTitle((v) => appendSpoken(v, t))} />
                     </div>
-                  </label>
-                  <label className="flex items-center gap-2 text-sm">
-                    <input type="checkbox" checked={noTasks} onChange={(e) => setNoTasks(e.target.checked)} />
-                    <span className="text-gray-700">סיכום ותמלול בלבד, בלי משימות</span>
                   </label>
                   <div className="text-sm">
                     <div className="text-gray-700 mb-1">מי השתתף? (יקבלו את הסיכום בוואטסאפ)</div>
@@ -362,23 +336,6 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
                 </>
               )}
 
-              {kind === 'tasks' && (
-                <>
-                  <p className="text-xs text-gray-500">מה שלא יוזכר בהקלטה יקבל את הערכים האלה (אפשר להשאיר ריק ולמלא אחר כך):</p>
-                  <label className="block text-sm">
-                    <span className="text-gray-700">אחראי כברירת מחדל</span>
-                    <select value={defaultAssignee} onChange={(e) => setDefaultAssignee(e.target.value)} className="mt-1 w-full border rounded px-2 py-1.5">
-                      <option value="">— ללא —</option>
-                      {users.map((u) => <option key={u.id} value={u.id}>{u.name}{u.id === user?.id ? ' (אני)' : ''}</option>)}
-                    </select>
-                  </label>
-                  <label className="block text-sm">
-                    <span className="text-gray-700">תאריך יעד כברירת מחדל</span>
-                    <input type="date" value={defaultDue} onChange={(e) => setDefaultDue(e.target.value)} className="mt-1 w-full border rounded px-2 py-1.5" />
-                  </label>
-                </>
-              )}
-
               {kind && (
                 <label className="block text-sm">
                   <span className="text-gray-700">הקשר שיעזור להבין (אופציונלי)</span>
@@ -390,9 +347,9 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
               )}
 
               <div className="flex justify-between">
-                <button onClick={() => { clearRecordingBackup(); setStep('record'); setKind(initialKind); setSeconds(0); }} className="px-3 py-2 text-sm text-gray-600 hover:underline">הקלט מחדש</button>
-                <button disabled={!kind} onClick={analyze} className="px-5 py-2 rounded-lg bg-teal-700 hover:bg-teal-600 disabled:opacity-40 text-white font-medium">
-                  {kind === 'meeting' ? 'צור סיכום' : 'צור משימות'}
+                <button onClick={() => { clearRecordingBackup(); setStep('record'); setKind('meeting'); setSeconds(0); }} className="px-3 py-2 text-sm text-gray-600 hover:underline">הקלט מחדש</button>
+                <button onClick={analyze} className="px-5 py-2 rounded-lg bg-teal-700 hover:bg-teal-600 disabled:opacity-40 text-white font-medium">
+                  צור סיכום
                 </button>
               </div>
             </div>

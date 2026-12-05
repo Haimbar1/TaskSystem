@@ -91,6 +91,13 @@ async function run(job) {
     if (job.backupId) clearRecordingBackup(job.backupId); // nor the local backup
   } catch (err) {
     console.error('recording job failed', err);
+    // "the recording wasn't uploaded": the server no longer has a piece's audio (a retry after it was cleaned
+    // up, another server instance…) — the audio is still here, so send it all again, once, by itself
+    if (/לא הועלתה/.test(String(err?.message)) && !job.reuploaded && job.pieces?.length) {
+      job.reuploaded = true;
+      job.uploaded = [];
+      return run(job);
+    }
     job.state = 'error';
     job.error = err.message || 'שגיאה לא ידועה';
   }

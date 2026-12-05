@@ -256,7 +256,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
         <div className="h-1 bg-gradient-to-l from-teal-600 to-emerald-500" />
         <div className="flex items-center justify-between px-4 py-3 border-b">
           <h3 className="font-semibold text-gray-800">
-            {step === 'review' || step === 'done' ? 'משימות מההקלטה' : '🎙 הקלטה'}
+            {step === 'review' || step === 'done' ? 'משימות מההקלטה' : initialKind === 'tasks' ? '🎙 הקלטת משימה חדשה' : '🎙 הקלטת פגישה חדשה'}
           </h3>
           {recState === 'idle' ? (
             <button onClick={onClose} className="text-gray-400 hover:text-gray-700 text-lg" aria-label="סגירה">✕</button>
@@ -279,7 +279,19 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
                   </div>
                 </div>
               )}
-              <p className="text-sm text-gray-600">הקליטו ישיבה, או הודעה קולית עם דברים שצריך לעשות. אחרי ההקלטה נשאל כמה שאלות.</p>
+              {initialKind === 'tasks' ? (
+                <div className="text-sm text-gray-600 space-y-1">
+                  <p>תארו את המשימה בקול. אפשר להגיד:</p>
+                  <ul className="list-disc ps-5 space-y-0.5">
+                    <li><b>למי</b> המשימה ("המשימה היא לחיים ולמשה")</li>
+                    <li><b>למתי</b> היא צריכה להיות מוכנה ("עד יום חמישי")</li>
+                    <li>את <b>תיאור</b> המשימה — ואם יש כמה שלבים, אמרו אותם בסעיפים ("סעיף ראשון… סעיף שני…"), וכל סעיף יהפוך לתיבת סימון</li>
+                  </ul>
+                  <p>בסוף ההקלטה תוכלו לבדוק ולשנות הכול לפני שהמשימה נוצרת.</p>
+                </div>
+              ) : (
+                <p className="text-sm text-gray-600">הקליטו את הפגישה. אחרי ההקלטה נשאל מי השתתף, ותקבלו סיכום ותמלול.</p>
+              )}
               <div className="text-3xl font-mono text-gray-800">{fmt(seconds)}</div>
               {recState === 'recording' && <div className="text-red-600 text-sm animate-pulse">● מקליט</div>}
               {recState === 'paused' && <div className="text-amber-600 text-sm">מושהה</div>}

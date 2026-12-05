@@ -41,6 +41,17 @@ export default function ActionItemsEditor({ items, users, onChange, disabled = f
                 </button>
               )}
             </div>
+            {Array.isArray(it.assignee_user_ids) && (
+              // a voice-note task: its description, with the tick-box lines ("☐ ") the speech was split into
+              <textarea
+                value={it.description || ''}
+                disabled={locked}
+                onChange={(e) => set(i, { description: e.target.value })}
+                rows={Math.min(8, Math.max(2, (it.description || '').split('\n').length))}
+                placeholder="תיאור המשימה"
+                className="w-full border rounded px-2 py-1 text-sm resize-y"
+              />
+            )}
             <div className="flex flex-wrap gap-2">
               {Array.isArray(it.assignee_user_ids) ? (
                 // a voice-note task: one or more people in charge

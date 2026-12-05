@@ -125,15 +125,28 @@ export async function getMeeting(tenantId, id) {
   return { ...rows[0], participants: p.rows, items: i.rows };
 }
 
-export async function listMeetings(tenantId) {
+// q: free-text search over title, summary and the full transcript (what someone said); a match in the
+// transcript / summary comes back as `snippet`, the words around the first hit.
+export async function listMeetings(tenantId, q = '') {
   await ensureMeetingTables();
+  const term = String(q || '').trim().slice(0, 100);
+  const params = [tenantId];
+  let where = '';
+  let snippet = "''::text AS snippet";
+  if (term) {
+    params.push(`%${term.replace(/[\\%_]/g, (c) => '\\' + c)}%`, term);
+    where = ' AND (m.title ILIKE $2 OR m.summary ILIKE $2 OR m.transcript ILIKE $2)';
+    snippet = `(SELECT CASE WHEN position(lower($3) in lower(src)) > 0
+                  THEN substr(src, greatest(position(lower($3) in lower(src)) - 60, 1), 160) ELSE '' END
+                FROM (SELECT CASE WHEN m.transcript ILIKE $2 THEN m.transcript ELSE m.summary END AS src) s) AS snippet`;
+  }
   const { rows } = await pool.query(
-    `SELECT m.id, m.title, m.created_at, m.summary_sent_at,
+    `SELECT m.id, m.title, m.created_at, m.summary_sent_at, ${snippet},
             (SELECT count(*) FROM meeting_participants p WHERE p.meeting_id = m.id)::int AS participants,
             (SELECT count(*) FROM meeting_action_items i WHERE i.meeting_id = m.id)::int AS items,
             (SELECT count(*) FROM meeting_action_items i WHERE i.meeting_id = m.id AND i.task_id IS NOT NULL)::int AS tasks
-       FROM meetings m WHERE m.tenant_id = $1 ORDER BY m.created_at DESC LIMIT 200`,
-    [tenantId]
+       FROM meetings m WHERE m.tenant_id = $1${where} ORDER BY m.created_at DESC LIMIT 200`,
+    params
   );
   return rows;
 }

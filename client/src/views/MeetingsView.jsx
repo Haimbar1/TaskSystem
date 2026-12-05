@@ -11,10 +11,13 @@ export default function MeetingsView() {
   const [meetings, setMeetings] = useState(null);
   const [error, setError] = useState('');
   const [recording, setRecording] = useState(false);
+  const [q, setQ] = useState('');
 
+  // search covers the title, the summary and the full transcript (what someone said)
   useEffect(() => {
-    api.getMeetings().then(setMeetings).catch((e) => setError(e.message));
-  }, [refreshKey]);
+    const t = setTimeout(() => api.getMeetings(q.trim()).then(setMeetings).catch((e) => setError(e.message)), q ? 300 : 0);
+    return () => clearTimeout(t);
+  }, [refreshKey, q]);
 
   async function remove(m) {
     if (!window.confirm(`למחוק את הפגישה "${m.title || 'ישיבה'}"? משימות שנוצרו ממנה יישארו.`)) return;
@@ -37,17 +40,27 @@ export default function MeetingsView() {
         </button>
       }
     >
+      <input
+        type="search"
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        placeholder="חיפוש בפגישות: כותרת, סיכום, או משהו שנאמר בתמלול"
+        className="w-full border rounded-lg px-3 py-2 text-sm mb-2"
+      />
       {error && <div className="text-sm text-red-700 mb-2">{error}</div>}
-      {meetings && !meetings.length && <p className="text-sm text-gray-500 p-4">עוד אין פגישות. הקליטו ישיבה וסמנו אותה כ"ישיבה".</p>}
+      {meetings && !meetings.length && (
+        <p className="text-sm text-gray-500 p-4">{q.trim() ? 'לא נמצאה פגישה עם הטקסט הזה.' : 'עוד אין פגישות. הקליטו ישיבה וסמנו אותה כ"ישיבה".'}</p>
+      )}
       <div className="divide-y">
         {(meetings || []).map((m) => (
           <div key={m.id} className="flex items-center hover:bg-gray-50">
-          <Link to={`/meetings/${m.id}`} className="flex-1 flex flex-wrap items-center justify-between gap-2 px-2 py-3 min-w-0">
+          <Link to={`/meetings/${m.id}${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`} className="flex-1 flex flex-wrap items-center justify-between gap-2 px-2 py-3 min-w-0">
             <div>
               <div className="font-medium text-gray-800">{m.title || 'ישיבה'}</div>
               <div className="text-xs text-gray-500">
                 {new Date(m.created_at).toLocaleString('he-IL', { dateStyle: 'medium', timeStyle: 'short' })} · {m.participants} משתתפים
               </div>
+              {m.snippet && <div className="text-xs text-gray-600 mt-1 max-w-xl">…{m.snippet}…</div>}
             </div>
             <div className="text-xs text-gray-600 flex gap-3">
               <span>{m.tasks}/{m.items} משימות נוצרו</span>

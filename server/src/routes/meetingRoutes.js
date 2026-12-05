@@ -14,7 +14,7 @@ const isUuid = (s) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 router.use((req, res, next) => (req.method === 'GET' ? next() : requireActor(req, res, next)));
 
 router.get('/', async (req, res) => {
-  res.json(await listMeetings(req.tenantId));
+  res.json(await listMeetings(req.tenantId, req.query.q));
 });
 
 // One piece of a recording: the browser slices the audio into <= 3MB parts (PUT, raw bytes).

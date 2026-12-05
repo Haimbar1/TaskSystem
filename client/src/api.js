@@ -121,7 +121,7 @@ export const api = {
     request(`/api/tasks/${id}/attachments/${attachmentId}/complete`, { method: 'POST' }),
   // Meetings and voice notes (server/src/routes/meetingRoutes.js). created_by is only used inside an
   // embed, where the shared login needs to be told who is acting.
-  getMeetings: () => request('/api/meetings'),
+  getMeetings: (q = '') => request(`/api/meetings${q ? `?q=${encodeURIComponent(q)}` : ''}`),
   getMeeting: (id) => request(`/api/meetings/${id}`),
   updateMeeting: (id, data) => request(`/api/meetings/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   deleteMeeting: (id) => request(`/api/meetings/${id}`, { method: 'DELETE' }),

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { pool } from '../db.js';
 import { requireActor } from '../services/auditLog.js';
 import { resolveCreatorId, createTaskRecord } from '../services/taskCreate.js';
-import { transcribe, MissingKeyError } from '../services/aiClient.js';
+import { transcribe, formatTranscriptPart, MissingKeyError } from '../services/aiClient.js';
 import { analyzeUploads } from '../services/recordingAnalysis.js';
 import { enqueueRecordingJob, getRecordingJob, listOpenRecordingJobs, processRecordingJob, runJobSoon } from '../services/recordingJobs.js';
 import {

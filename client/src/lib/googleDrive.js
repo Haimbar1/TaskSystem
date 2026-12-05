@@ -53,12 +53,13 @@ function showPicker(accessToken, apiKey) {
       .addView(view)
       .addView(recent)
       .enableFeature(g.Feature.SUPPORT_DRIVES)
+      .enableFeature(g.Feature.MULTISELECT_ENABLED)
       .setOAuthToken(accessToken)
       .setDeveloperKey(apiKey)
       .setLocale('iw')
       .setTitle('בחרו הקלטה מגוגל דרייב')
       .setCallback((data) => {
-        if (data.action === g.Action.PICKED) resolve(data.docs[0]);
+        if (data.action === g.Action.PICKED) resolve(data.docs);
         else if (data.action === g.Action.CANCEL) resolve(null);
       })
       .build();
@@ -66,7 +67,7 @@ function showPicker(accessToken, apiKey) {
   });
 }
 
-// onStatus('connecting' | 'downloading'); resolves a File, or null when the person closed the window.
+// onStatus('connecting' | 'downloading'); resolves an array of Files (one or several), or null when the person closed the window.
 // Throws an Error with a message fit to show.
 export async function pickFromGoogleDrive(onStatus = () => {}) {
   const cfg = await api.getGoogleDriveConfig().catch(() => ({}));
@@ -77,16 +78,20 @@ export async function pickFromGoogleDrive(onStatus = () => {}) {
   await Promise.all([loadScript('https://accounts.google.com/gsi/client'), loadScript('https://apis.google.com/js/api.js')]);
   await new Promise((resolve, reject) => window.gapi.load('picker', { callback: resolve, onerror: () => reject(new Error('לא ניתן לטעון את בחירת הקבצים של גוגל')) }));
   const accessToken = await getToken(cfg.clientId);
-  const doc = await showPicker(accessToken, cfg.apiKey);
-  if (!doc) return null;
+  const docs = await showPicker(accessToken, cfg.apiKey);
+  if (!docs?.length) return null;
   onStatus('downloading');
-  const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(doc.id)}?alt=media&supportsAllDrives=true`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-  if (!res.ok) {
-    if (res.status === 401) token = null;
-    throw new Error(res.status === 403 ? 'אין הרשאה להוריד את הקובץ הזה מגוגל דרייב' : `ההורדה מגוגל דרייב נכשלה (${res.status})`);
+  const files = [];
+  for (const doc of docs) {
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(doc.id)}?alt=media&supportsAllDrives=true`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!res.ok) {
+      if (res.status === 401) token = null;
+      throw new Error(res.status === 403 ? `אין הרשאה להוריד את "${doc.name}" מגוגל דרייב` : `ההורדה של "${doc.name}" מגוגל דרייב נכשלה (${res.status})`);
+    }
+    const blob = await res.blob();
+    files.push(new File([blob], doc.name || 'הקלטה', { type: doc.mimeType || blob.type || '' }));
   }
-  const blob = await res.blob();
-  return new File([blob], doc.name || 'הקלטה', { type: doc.mimeType || blob.type || '' });
+  return files;
 }

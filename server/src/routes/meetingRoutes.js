@@ -51,7 +51,7 @@ router.post('/transcribe', async (req, res) => {
 //  kind 'tasks'   → a voice note: nothing is saved here, the proposed tasks are returned for review.
 // body: { upload_id, mime, kind, title?, hint?, participants?: [{ user_id?, name, phone? }] }
 router.post('/analyze', async (req, res) => {
-  const { upload_id, upload_ids, mime, kind, title, hint, participants = [], no_tasks } = req.body || {};
+  const { upload_id, upload_ids, file_groups, mime, kind, title, hint, participants = [], no_tasks } = req.body || {};
   // one recording, or the pieces of a long one in order
   const ids = Array.isArray(upload_ids) && upload_ids.length ? upload_ids : [upload_id];
   if (!ids.every(isUuid) || !['meeting', 'tasks'].includes(kind)) return res.status(400).json({ error: 'בקשה לא תקינה' });
@@ -68,13 +68,32 @@ router.post('/analyze', async (req, res) => {
       }
       parts.push(t.trim());
     }
-    const transcript = parts.filter(Boolean).join('\n\n');
+    // Several files uploaded together (Haim, 2026-12-05): each file's pieces are joined under its own heading,
+    // and the summary is told they are in no particular order (the conclusions may be in the first one).
+    const groups =
+      Array.isArray(file_groups) && file_groups.length > 1 && file_groups.every((g) => Number.isInteger(g?.count) && g.count > 0) && file_groups.reduce((n, g) => n + g.count, 0) === parts.length
+        ? file_groups
+        : null;
+    let transcript;
+    if (groups) {
+      let at = 0;
+      transcript = groups
+        .map((g, i) => {
+          const text = parts.slice(at, at + g.count).filter(Boolean).join('\n\n');
+          at += g.count;
+          return `=== קובץ ${i + 1} מתוך ${groups.length}${g.name ? ` (${String(g.name).slice(0, 80)})` : ''} ===\n${text || '(לא זוהה דיבור בקובץ הזה)'}`;
+        })
+        .join('\n\n');
+      if (!parts.some(Boolean)) transcript = '';
+    } else {
+      transcript = parts.filter(Boolean).join('\n\n');
+    }
     if (!transcript) return res.status(422).json({ error: 'לא זוהה דיבור בהקלטה' });
     const { rows: users } = await pool.query(
       "SELECT id, name, phone FROM users WHERE tenant_id = $1 AND email IS DISTINCT FROM 'embed@service.local'",
       [req.tenantId]
     );
-    const found = await analyze(req.tenantId, transcript, { kind, userNames: users.map((u) => u.name), hint, noTasks: kind === 'meeting' && !!no_tasks });
+    const found = await analyze(req.tenantId, transcript, { kind, userNames: users.map((u) => u.name), hint, multiFile: groups ? groups.length : 0, noTasks: kind === 'meeting' && !!no_tasks });
     const items = (kind === 'meeting' && no_tasks ? [] : found.items).map((i) => {
       // a task can have several people in charge ("לחיים ולמשה"): all that match are kept for the review of a
       // voice note; a meeting's point keeps one assignee (the first)

@@ -50,6 +50,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
   const pieceSecs = useRef(0);
   const pieces = useRef([]); // the recording's pieces (Blobs), in order
   const fileInput = useRef(null);
+  const fileGroups = useRef([]); // several files uploaded together: [{ name, count of pieces }] — [] for one recording
   const uploaded = useRef([]); // per piece: its upload id once it is on the server (a retry doesn't send it again)
   const session = useRef(''); // id of this recording's backup in IndexedDB
   const pieceNo = useRef(0);
@@ -181,9 +182,9 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
   async function pickFromDrive() {
     setError('');
     try {
-      const f = await pickFromGoogleDrive(setDrive);
+      const files = await pickFromGoogleDrive(setDrive);
       setDrive('');
-      if (f) await handleAudioFile(f);
+      if (files?.length) await handleAudioFiles(files);
     } catch (err) {
       setDrive('');
       setError(err.message || 'לא הצלחנו להביא את ההקלטה מגוגל דרייב');
@@ -191,19 +192,29 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
   }
 
   async function pickFile(e) {
-    const f = e.target.files?.[0];
+    const files = [...(e.target.files || [])];
     e.target.value = '';
-    if (!f) return;
-    await handleAudioFile(f);
+    if (!files.length) return;
+    await handleAudioFiles(files);
   }
 
-  async function handleAudioFile(f) {
+  // One or several files (Haim, 2026-12-05: "upload a few files, treat them all together, not by order — the
+  // summary may be in the first one"): every file is split into pieces as before, and the files are kept
+  // apart (fileGroups) so the summary reads them as a whole, in no particular order.
+  async function handleAudioFiles(files) {
     setError('');
-    const parts = await splitAudioFile(f.type ? f : new File([f], f.name, { type: 'audio/mp4' }));
-    if (parts.some((p) => p.size > MAX_SINGLE)) {
-      return setError('הקובץ גדול מדי ואי אפשר לפצל אותו בדפדפן (רק mp3 ו-wav מתפצלים). אפשר להמיר אותו ל-mp3 או לחתוך אותו לחלקים של פחות מ-24MB.');
+    const all = [];
+    const groups = [];
+    for (const f of files) {
+      const parts = await splitAudioFile(f.type ? f : new File([f], f.name, { type: 'audio/mp4' }));
+      if (parts.some((p) => p.size > MAX_SINGLE)) {
+        return setError(`${files.length > 1 ? `הקובץ "${f.name}"` : 'הקובץ'} גדול מדי ואי אפשר לפצל אותו בדפדפן (רק mp3 ו-wav מתפצלים). אפשר להמיר אותו ל-mp3 או לחתוך אותו לחלקים של פחות מ-24MB.`);
+      }
+      all.push(...parts);
+      groups.push({ name: f.name || '', count: parts.length });
     }
-    pieces.current = parts;
+    pieces.current = all;
+    fileGroups.current = groups;
     uploaded.current = [];
     setSeconds(0);
     goOn();
@@ -228,6 +239,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
         : [];
     startRecordingJob({
       pieces: pieces.current,
+      fileGroups: fileGroups.current.reduce((n, g) => n + g.count, 0) === pieces.current.length ? fileGroups.current : [],
       kind,
       title: title.trim(),
       hint,
@@ -334,14 +346,14 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
               </div>
               {recState === 'idle' && (
                 <div className="pt-2 border-t">
-                  <input ref={fileInput} type="file" accept="audio/*,.m4a,.mp3,.wav,.ogg,.webm,.aac,.mp4" onChange={pickFile} className="hidden" />
+                  <input ref={fileInput} type="file" multiple accept="audio/*,.m4a,.mp3,.wav,.ogg,.webm,.aac,.mp4" onChange={pickFile} className="hidden" />
                   <div className="flex flex-wrap gap-2">
                     <button onClick={() => fileInput.current.click()} disabled={!!drive} className="px-4 py-2 rounded-lg border text-sm text-teal-700 hover:bg-teal-50 disabled:opacity-50">📁 העלאת קובץ הקלטה</button>
                     <button onClick={pickFromDrive} disabled={!!drive} className="px-4 py-2 rounded-lg border text-sm text-teal-700 hover:bg-teal-50 disabled:opacity-50">
                       {drive === 'connecting' ? '⏳ מתחבר לגוגל דרייב…' : drive === 'downloading' ? '⏳ מוריד את ההקלטה…' : '☁️ מגוגל דרייב'}
                     </button>
                   </div>
-                  <p className="text-xs text-gray-400 mt-1">m4a, mp3, wav, ogg, webm — עד 25MB (גם מהמחשב וגם מגוגל דרייב)</p>
+                  <p className="text-xs text-gray-400 mt-1">m4a, mp3, wav, ogg, webm — עד 25MB לקובץ. אפשר לבחור כמה קבצים יחד (מהמחשב או מגוגל דרייב): הם מסוכמים כמכלול אחד, לא לפי סדר</p>
                 </div>
               )}
             </div>

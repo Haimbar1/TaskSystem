@@ -65,6 +65,8 @@ async function run(job) {
     report(2 * n, 'מסכם…');
     const r = await api.analyzeRecording({
       upload_ids: ids,
+      // several files uploaded together: how many pieces each has, so the server reads them as separate files
+      file_groups: job.fileGroups?.length > 1 ? job.fileGroups : undefined,
       mime: job.pieces[0]?.type,
       kind: job.kind,
       title: job.title,

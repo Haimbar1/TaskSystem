@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAppContext } from '../context/AppContext.jsx';
@@ -20,12 +20,48 @@ export default function MeetingDetailView() {
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // 'idle' | 'dirty' (edited, not yet sent) | 'saving' | 'saved' | 'error': edits are saved by themselves a moment
+  // after the last keystroke, and this shows where it stands (Haim, 2026-12-05: "no sign that it was saved")
+  const [saveState, setSaveState] = useState('idle');
+  const [savedAt, setSavedAt] = useState(null);
+  const latest = useRef(null);
 
   const load = (data) => setM({ ...data, items: data.items.map((i) => ({ ...i, due_date: toDate(i.due_date) })) });
   useEffect(() => {
     api.getMeeting(id).then(load).catch((e) => setError(e.message));
     api.getUsers().then(setUsers).catch(() => {});
   }, [id]);
+
+  latest.current = m;
+  const payload = (x) => ({ title: x.title, summary: x.summary, participants: x.participants, items: x.items });
+  // Saves without reloading the screen from the answer, so what is being typed is never replaced.
+  useEffect(() => {
+    if (saveState !== 'dirty') return undefined;
+    const t = setTimeout(async () => {
+      const sent = latest.current;
+      setSaveState('saving');
+      try {
+        await api.updateMeeting(id, payload(sent));
+        setSavedAt(new Date());
+        setSaveState(latest.current === sent ? 'saved' : 'dirty'); // edited again meanwhile: once more
+      } catch (e) {
+        setError(`השמירה האוטומטית נכשלה: ${e.message}`);
+        setSaveState('error');
+      }
+    }, 1200);
+    return () => clearTimeout(t);
+  }, [saveState, m, id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // leaving with something not yet sent: warn (closing the tab) or send it (moving to another page)
+  const pending_ = useRef(false);
+  pending_.current = saveState === 'dirty' || saveState === 'error';
+  useEffect(() => {
+    const warn = (e) => pending_.current && (e.preventDefault(), (e.returnValue = ''));
+    window.addEventListener('beforeunload', warn);
+    return () => {
+      window.removeEventListener('beforeunload', warn);
+      if (pending_.current && latest.current) api.updateMeeting(id, payload(latest.current)).catch(() => {});
+    };
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function run(fn, okMsg) {
     setBusy(true);
@@ -40,8 +76,16 @@ export default function MeetingDetailView() {
       setBusy(false);
     }
   }
-  const save = async () => load(await api.updateMeeting(id, { title: m.title, summary: m.summary, participants: m.participants, items: m.items }));
-  const set = (patch) => setM({ ...m, ...patch });
+  const save = async () => {
+    load(await api.updateMeeting(id, payload(m)));
+    setSavedAt(new Date());
+    setSaveState('saved');
+  };
+  const set = (patch) => {
+    setM({ ...m, ...patch });
+    // the transcript layout is saved by the server itself, not an edit of the person
+    if (Object.keys(patch).some((k) => k !== 'transcript_formatted')) setSaveState('dirty');
+  };
   const togglePerson = (u) =>
     set({
       participants: m.participants.some((p) => p.user_id === u.id)
@@ -73,6 +117,23 @@ export default function MeetingDetailView() {
       actions={<button onClick={() => navigate('/meetings')} className="text-sm text-teal-700 hover:underline">← כל הפגישות</button>}
     >
       <div className="space-y-5 max-w-3xl">
+        <div className="sticky top-0 z-10 -mt-1 flex justify-end">
+          <span
+            className={`text-xs rounded-full px-3 py-1 border bg-white shadow-sm ${
+              saveState === 'error' ? 'text-red-700 border-red-300' : saveState === 'saved' ? 'text-emerald-700 border-emerald-300' : 'text-gray-600'
+            }`}
+          >
+            {saveState === 'dirty' && '● יש שינויים, נשמר עוד רגע…'}
+            {saveState === 'saving' && '⏳ שומר…'}
+            {saveState === 'saved' && `✓ נשמר${savedAt ? ` ${savedAt.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })}` : ''}`}
+            {saveState === 'error' && (
+              <>
+                ⚠ לא נשמר <button type="button" onClick={() => { setError(''); setSaveState('dirty'); }} className="underline mr-1">נסה שוב</button>
+              </>
+            )}
+            {saveState === 'idle' && (savedAt ? '✓ נשמר' : 'השינויים נשמרים אוטומטית')}
+          </span>
+        </div>
         {error && <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded p-2">{error}</div>}
         {msg && <div className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded p-2">{msg}</div>}
 

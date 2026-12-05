@@ -325,6 +325,7 @@ export default function TaskFormModal({ task, onClose, onSaved, onCreated, onDel
             <div className="flex items-center gap-2">
               <label className="block text-sm">תיאור</label>
               <VoiceInput
+                checklist
                 onText={(t) => {
                   setDescription((d) => appendSpoken(d, t));
                   editText();

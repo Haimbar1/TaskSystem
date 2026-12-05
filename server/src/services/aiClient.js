@@ -90,6 +90,40 @@ async function translateToHebrew(tenantId, text, lang) {
   }
 }
 
+// Dictated description (Haim, 2026-12-05): when the speech lists separate things ("משימה 1, משימה 2…",
+// "ראשון… שני…", or items that are plainly separate by content) each one becomes its own line with a
+// tick box ("☐ ", see client/src/descriptionLines.js). Speech that is not a list comes back unchanged.
+// Without the Anthropic key, or on any failure, the text is kept as spoken.
+export async function structureAsChecklist(tenantId, text) {
+  try {
+    const key = await getVaultSecret(tenantId, 'ANTHROPIC_API_KEY', { accept: (k) => k.startsWith('sk-ant-') });
+    if (!key) return text;
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: SUMMARY_MODEL,
+        max_tokens: 2048,
+        system: [
+          'הטקסט הבא הוא תיאור של משימה שהוכתב בקול.',
+          'אם המדבר מנה כמה דברים נפרדים לעשות (למשל "משימה 1... משימה 2...", "סעיף א, סעיף ב", "ראשית... שנית...", או שהתוכן עצמו הוא ברור רשימה של פעולות נפרדות), החזר כל פריט בשורה נפרדת שמתחילה ב-"☐ " (ריבוע ורווח). הסר מילות מספור כמו "משימה 1" או "סעיף שני", ונקה מילות מילוי. הקדמה כללית אפשר להשאיר כשורה רגילה בלי סימון.',
+          'אם זה לא רשימה (משפט או פסקה אחת רציפה, תיאור), החזר את הטקסט בדיוק כפי שהוא, בלי שום שינוי.',
+          'אל תמציא, אל תוסיף ואל תסכם. החזר את הטקסט בלבד, בלי הסברים.',
+        ].join('\n'),
+        messages: [{ role: 'user', content: text }],
+      }),
+      signal: AbortSignal.timeout(30000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error?.message || res.status);
+    const out = (data.content || []).map((c) => c.text || '').join('').trim();
+    return out || text;
+  } catch (err) {
+    console.warn('[dictation] checklist structuring failed:', err?.message || err);
+    return text;
+  }
+}
+
 const toIsoDate = (d) => d.toISOString().slice(0, 10);
 
 // kind 'meeting': title, summary, participants and action items. kind 'tasks' (a voice note): the

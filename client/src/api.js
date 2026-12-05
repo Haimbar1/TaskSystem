@@ -131,8 +131,8 @@ export const api = {
       body: blob,
     }),
   // Voice input for a text field: a short recording in, the text out (server/src/routes/dictationRoutes.js)
-  dictate: (blob) =>
-    request('/api/dictation', { method: 'POST', headers: { 'Content-Type': blob.type || 'audio/webm' }, body: blob }),
+  dictate: (blob, { checklist = false } = {}) =>
+    request(`/api/dictation${checklist ? '?checklist=1' : ''}`, { method: 'POST', headers: { 'Content-Type': blob.type || 'audio/webm' }, body: blob }),
   transcribeRecording: (data) => request('/api/meetings/transcribe', { method: 'POST', body: JSON.stringify(data) }),
   analyzeRecording: (data) =>
     request('/api/meetings/analyze', { method: 'POST', body: JSON.stringify({ created_by: getActingUserId() || undefined, ...data }) }),

@@ -16,10 +16,12 @@ export function appendSpoken(current, text) {
   const add = String(text || '').trim();
   if (!add) return current || '';
   if (!current) return add;
-  return /\s$/.test(current) ? current + add : `${current} ${add}`;
+  if (/\s$/.test(current)) return current + add;
+  // dictated lines (tick-box items) start on a new line of their own
+  return `${current}${add.includes('\n') ? '\n' : ' '}${add}`;
 }
 
-export default function VoiceInput({ onText, disabled = false, className = '' }) {
+export default function VoiceInput({ onText, checklist = false, disabled = false, className = '' }) {
   const [state, setState] = useState('idle'); // idle | recording | sending
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState('');
@@ -63,7 +65,7 @@ export default function VoiceInput({ onText, disabled = false, className = '' })
       if (cancelled.current || !blob.size) return setState('idle');
       setState('sending');
       try {
-        const { text } = await api.dictate(blob);
+        const { text } = await api.dictate(blob, { checklist });
         if (!String(text || '').trim()) setError('לא זוהה דיבור');
         else onText(text.trim());
       } catch (err) {
@@ -92,7 +94,7 @@ export default function VoiceInput({ onText, disabled = false, className = '' })
   const recording = state === 'recording';
   const mmss = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   return (
-    <span className={`inline-flex items-center gap-1 ${className}`}>
+    <span className={`inline-flex items-center gap-2 ${className}`}>
       <button
         type="button"
         onClick={toggle}
@@ -101,12 +103,29 @@ export default function VoiceInput({ onText, disabled = false, className = '' })
         disabled={disabled || state === 'sending'}
         title={recording ? 'לחצו כדי לעצור ולתמלל' : 'הקלטה קולית — לחצו, דברו, ולחצו שוב לעצירה'}
         aria-label={recording ? 'עצור הקלטה' : 'הקלטה קולית'}
-        className={`text-sm px-2 py-0.5 rounded border whitespace-nowrap disabled:opacity-40 ${
-          recording ? 'border-red-500 bg-red-50 text-red-700 animate-pulse' : 'border-gray-300 text-gray-600 hover:bg-gray-50'
-        }`}
+        className={
+          recording
+            ? 'inline-flex items-center gap-1.5 text-sm font-medium px-3 py-1 rounded bg-red-600 text-white hover:bg-red-700 shadow whitespace-nowrap'
+            : 'text-sm px-2 py-0.5 rounded border border-gray-300 text-gray-600 hover:bg-gray-50 whitespace-nowrap disabled:opacity-40'
+        }
       >
-        {state === 'sending' ? 'מתמלל…' : recording ? `⏹ ${mmss}` : '🎤'}
+        {state === 'sending' ? (
+          'מתמלל…'
+        ) : recording ? (
+          <>
+            <span className="inline-block w-2.5 h-2.5 bg-white rounded-sm" />
+            סיימתי — עצור ({mmss})
+          </>
+        ) : (
+          '🎤'
+        )}
       </button>
+      {recording && (
+        <span className="text-xs text-red-600 font-medium inline-flex items-center gap-1">
+          <span className="inline-block w-2 h-2 rounded-full bg-red-600 animate-pulse" />
+          מקליט… דברו, ולחצו על הכפתור האדום כשתסיימו
+        </span>
+      )}
       {error && <span className="text-xs text-red-600">{error}</span>}
     </span>
   );

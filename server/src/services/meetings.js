@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS meetings (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE meetings ADD COLUMN IF NOT EXISTS transcript_formatted TEXT NOT NULL DEFAULT '';
+ALTER TABLE meetings ADD COLUMN IF NOT EXISTS infographic JSONB;
 CREATE INDEX IF NOT EXISTS meetings_tenant_created ON meetings (tenant_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS meeting_participants (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -110,7 +111,7 @@ export async function finishUpload(tenantId, uploadId) {
 export async function getMeeting(tenantId, id) {
   await ensureMeetingTables();
   const { rows } = await pool.query(
-    `SELECT m.id, m.title, m.summary, m.transcript, m.transcript_formatted, m.created_at, m.summary_sent_at, m.created_by, u.name AS created_by_name
+    `SELECT m.id, m.title, m.summary, m.transcript, m.transcript_formatted, m.infographic, m.created_at, m.summary_sent_at, m.created_by, u.name AS created_by_name
        FROM meetings m LEFT JOIN users u ON u.id = m.created_by WHERE m.id = $1 AND m.tenant_id = $2`,
     [id, tenantId]
   );

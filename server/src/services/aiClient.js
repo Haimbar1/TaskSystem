@@ -124,6 +124,15 @@ export async function structureAsChecklist(tenantId, text) {
   }
 }
 
+// What the meeting's infographic says besides its tasks (those are drawn from the action items, so they
+// always match what is on the screen): headline, the problem, and the conclusions.
+const INFOGRAPHIC_RULES =
+  'infographic: חומר לאינפוגרפיקה שמסבירה את הישיבה בבהירות, בעברית פשוטה ובלי מילים מיותרות. ' +
+  'headline = כותרת קצרה מאוד (עד 7 מילים) שמסכמת את הנושא. ' +
+  'problem = תיאור הבעיה או השאלה שבגללה התכנסו, במשפט או שניים (למה זה חשוב / מה לא עובד). ' +
+  'problem_points = 2 עד 4 נקודות קצרות (עד 10 מילים כל אחת) שמפרטות את הבעיה (גורמים, השלכות, נתונים שנאמרו). ' +
+  'conclusions = 3 עד 5 מסקנות או החלטות, כל אחת משפט קצר (עד 14 מילים), רק מה שנאמר בפועל.';
+
 const toIsoDate = (d) => d.toISOString().slice(0, 10);
 
 // kind 'meeting': title, summary, participants and action items. kind 'tasks' (a voice note): the
@@ -143,7 +152,9 @@ export async function analyze(tenantId, transcript, { kind, userNames = [], toda
       ? `התמלול מורכב מ-${multiFile} קבצי הקלטה שהועלו יחד, כל אחד תחת כותרת "=== קובץ ... ===". הקבצים לא בהכרח לפי סדר הזמן או סדר הדיון, וייתכן שהסיכום, ההחלטות או המשימות נאמרו בקובץ הראשון (או בכל קובץ אחר). קרא את כולם כמכלול אחד, אל תניח סדר ביניהם, אחד כפילויות, והסק את התמונה השלמה לפי התוכן.`
       : '',
     'החזר JSON בלבד, בלי טקסט נוסף, במבנה:',
-    '{"title": string, "summary": string, "participants": [string], "items": [{"title": string, "description": string, "assignee_names": [string], "due_date": string|null}]}',
+    kind === 'meeting'
+      ? '{"title": string, "summary": string, "infographic": {"headline": string, "problem": string, "problem_points": [string], "conclusions": [string]}, "participants": [string], "items": [{"title": string, "description": string, "assignee_names": [string], "due_date": string|null}]}'
+      : '{"title": string, "summary": string, "participants": [string], "items": [{"title": string, "description": string, "assignee_names": [string], "due_date": string|null}]}',
     kind === 'meeting'
       ? 'summary: סיכום מובנה כטקסט רגיל (בלי markdown, בלי כוכביות), עם הכותרות האלה בדיוק, כל כותרת בשורה משלה ואחריה נקודון "• " לכל סעיף, ושורה ריקה בין הפרקים:\n' +
         'תקציר מנהלים: 2 עד 3 משפטים בלבד, מה היה העיקר והתוצאה.\n' +
@@ -152,7 +163,8 @@ export async function analyze(tenantId, transcript, { kind, userNames = [], toda
         (noTasks
           ? 'אל תוסיף פרק משימות. items: החזר מערך ריק [].'
           : 'משימות: רשימת המשימות עם אחראי ותאריך אם נאמרו, כמו ב-items.\n' +
-            'items: רק המשימות העיקריות שהוחלט עליהן או הוטלו במפורש. בדרך כלל 3 עד 6, לכל היותר 7. אחד פעולות קשורות למשימה אחת, ואל תכלול דיונים, רעיונות כלליים או דברים קטנים.')
+            'items: רק המשימות העיקריות שהוחלט עליהן או הוטלו במפורש. בדרך כלל 3 עד 6, לכל היותר 7. אחד פעולות קשורות למשימה אחת, ואל תכלול דיונים, רעיונות כלליים או דברים קטנים.') +
+        '\n' + INFOGRAPHIC_RULES
       : [
           'ההקלטה מתארת בדרך כלל משימה אחת. summary: משפט אחד.',
           'items: בדרך כלל פריט אחד: title = כותרת קצרה של המשימה; description = תיאור המשימה. אם המדבר פירט את המשימה בסעיפים או בשלבים ("סעיף 1, סעיף 2", "ראשית… שנית…", "א ב ג", או שברור מהתוכן שאלה שלבים נפרדים) — כתוב כל סעיף בשורה נפרדת שמתחילה ב-"☐ " (ריבוע ורווח), בלי מילות המספור; הקדמה כללית אפשר לכתוב כשורה רגילה בלי סימון. אם אין סעיפים, description הוא תיאור רגיל בלי סימונים.',
@@ -162,7 +174,7 @@ export async function analyze(tenantId, transcript, { kind, userNames = [], toda
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: SUMMARY_MODEL, max_tokens: 4096, system, messages: [{ role: 'user', content: transcript }] }),
+    body: JSON.stringify({ model: SUMMARY_MODEL, max_tokens: 6144, system, messages: [{ role: 'user', content: transcript }] }),
     signal: AbortSignal.timeout(280000),
   });
   const data = await res.json().catch(() => ({}));
@@ -179,6 +191,7 @@ export async function analyze(tenantId, transcript, { kind, userNames = [], toda
   return {
     title: clean(out.title) || '',
     summary: clean(out.summary) || '',
+    infographic: cleanInfographic(out.infographic),
     participants: Array.isArray(out.participants) ? out.participants.map(clean).filter(Boolean) : [],
     items: (Array.isArray(out.items) ? out.items : [])
       .map((i) => ({
@@ -189,6 +202,49 @@ export async function analyze(tenantId, transcript, { kind, userNames = [], toda
       }))
       .filter((i) => i.title),
   };
+}
+
+// { headline, problem, problem_points, conclusions } or null when the model gave nothing usable.
+export function cleanInfographic(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const str = (v, max) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : '');
+  const list = (v, n, max) => (Array.isArray(v) ? v.map((x) => str(x, max)).filter(Boolean).slice(0, n) : []);
+  const out = {
+    headline: str(raw.headline, 80),
+    problem: str(raw.problem, 400),
+    problem_points: list(raw.problem_points, 4, 120),
+    conclusions: list(raw.conclusions, 6, 200),
+  };
+  return out.problem || out.conclusions.length ? out : null;
+}
+
+// An infographic for a meeting that already exists, made from its saved summary (older meetings, or a
+// summary the person rewrote).
+export async function makeInfographic(tenantId, summary, title = '') {
+  const key = await getVaultSecret(tenantId, 'ANTHROPIC_API_KEY', { accept: (k) => k.startsWith('sk-ant-') });
+  if (!key) throw new MissingKeyError('חסר מפתח ANTHROPIC_API_KEY בפורטל (מזהים וחיבורים) לסיכום');
+  const system = [
+    'אתה מקבל סיכום של ישיבה (בעברית). החזר JSON בלבד, בלי טקסט נוסף, במבנה:',
+    '{"infographic": {"headline": string, "problem": string, "problem_points": [string], "conclusions": [string]}}',
+    INFOGRAPHIC_RULES,
+    'אל תמציא דבר שלא כתוב בסיכום.',
+  ].join('\n');
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({ model: SUMMARY_MODEL, max_tokens: 1500, system, messages: [{ role: 'user', content: `${title ? `כותרת: ${title}\n` : ''}${summary}` }] }),
+    signal: AbortSignal.timeout(120000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`יצירת האינפוגרפיקה נכשלה: ${data?.error?.message || res.status}`);
+  const text = (data.content || []).map((c) => c.text || '').join('');
+  try {
+    const out = cleanInfographic(JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)).infographic);
+    if (!out) throw new Error('empty');
+    return out;
+  } catch {
+    throw new Error('האינפוגרפיקה חזרה בפורמט לא תקין, נסו שוב');
+  }
 }
 
 // Matches a spoken name to exactly one user ({id, name}); null when none or more than one match.

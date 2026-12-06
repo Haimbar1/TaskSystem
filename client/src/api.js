@@ -145,6 +145,7 @@ export const api = {
     request('/api/meetings/analyze', { method: 'POST', body: JSON.stringify({ created_by: getActingUserId() || undefined, ...data }) }),
   createTasksFromItems: (data) =>
     request('/api/meetings/create-tasks', { method: 'POST', body: JSON.stringify({ created_by: getActingUserId() || undefined, ...data }) }),
+  makeMeetingInfographic: (id) => request(`/api/meetings/${id}/infographic`, { method: 'POST' }),
   sendMeetingSummary: (id) => request(`/api/meetings/${id}/send-summary`, { method: 'POST' }),
   getUsers: () => request('/api/users'),
   inviteUser: (data) => request('/api/users/invite', { method: 'POST', body: JSON.stringify(data) }),

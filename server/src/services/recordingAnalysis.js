@@ -75,8 +75,8 @@ export async function analyzeUploads({ tenantId, creatorId, ids, fileGroups, mim
   try {
     await client.query('BEGIN');
     const { rows } = await client.query(
-      'INSERT INTO meetings (tenant_id, title, summary, transcript, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING id',
-      [tenantId, String(title || '').trim() || found.title || 'ישיבה', found.summary, transcript, creatorId]
+      'INSERT INTO meetings (tenant_id, title, summary, transcript, created_by, infographic) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
+      [tenantId, String(title || '').trim() || found.title || 'ישיבה', found.summary, transcript, creatorId, found.infographic ? JSON.stringify(found.infographic) : null]
     );
     id = rows[0].id;
     await replaceParticipants(client, id, chosen);

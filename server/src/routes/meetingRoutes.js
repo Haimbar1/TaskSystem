@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { pool } from '../db.js';
 import { requireActor } from '../services/auditLog.js';
 import { resolveCreatorId, createTaskRecord } from '../services/taskCreate.js';
-import { transcribe, formatTranscriptPart, MissingKeyError } from '../services/aiClient.js';
+import { transcribe, formatTranscriptPart, makeInfographic, MissingKeyError } from '../services/aiClient.js';
 import { analyzeUploads } from '../services/recordingAnalysis.js';
 import { enqueueRecordingJob, getRecordingJob, listOpenRecordingJobs, processRecordingJob, runJobSoon } from '../services/recordingJobs.js';
 import {
@@ -198,6 +198,21 @@ router.post('/create-tasks', async (req, res) => {
     }
   }
   res.status(created.length ? 201 : 500).json({ created: created.length, failed, tasks: created });
+});
+
+// (Re)makes the infographic from the saved summary — for older meetings and after the summary was rewritten.
+router.post('/:id/infographic', async (req, res) => {
+  if (!isUuid(req.params.id)) return res.status(404).json({ error: 'לא נמצא' });
+  const m = await getMeeting(req.tenantId, req.params.id);
+  if (!m) return res.status(404).json({ error: 'לא נמצא' });
+  if (!m.summary.trim()) return res.status(400).json({ error: 'אין סיכום ליצירת אינפוגרפיקה' });
+  try {
+    const infographic = await makeInfographic(req.tenantId, m.summary, m.title);
+    await pool.query('UPDATE meetings SET infographic = $1 WHERE id = $2', [JSON.stringify(infographic), m.id]);
+    res.json({ infographic });
+  } catch (err) {
+    res.status(err instanceof MissingKeyError ? 400 : 500).json({ error: err.message });
+  }
 });
 
 router.post('/:id/send-summary', async (req, res) => {

@@ -5,6 +5,7 @@ import { useAppContext } from '../context/AppContext.jsx';
 import PageFrame from '../components/PageFrame.jsx';
 import TranscriptPanel from '../components/TranscriptPanel.jsx';
 import ActionItemsEditor from '../components/ActionItemsEditor.jsx';
+import MeetingInfographic from '../components/MeetingInfographic.jsx';
 import VoiceInput, { appendSpoken } from '../components/VoiceInput.jsx';
 
 const toDate = (v) => (v ? String(v).slice(0, 10) : null);
@@ -149,6 +150,20 @@ export default function MeetingDetailView() {
           <span className="text-gray-700">סיכום</span> <VoiceInput onText={(t) => set({ summary: appendSpoken(m.summary, t) })} />
           <textarea value={m.summary} onChange={(e) => set({ summary: e.target.value })} rows={16} className="mt-1 w-full border rounded px-2 py-1.5" />
         </label>
+
+        <MeetingInfographic
+          meeting={m}
+          users={users}
+          infographic={m.infographic}
+          busy={busy}
+          onRegenerate={() =>
+            run(async () => {
+              await save();
+              const r = await api.makeMeetingInfographic(id);
+              setM((prev) => ({ ...prev, infographic: r.infographic }));
+            }, 'האינפוגרפיקה עודכנה')
+          }
+        />
 
         <div className="text-sm">
           <div className="text-gray-700 mb-1">משתתפים</div>

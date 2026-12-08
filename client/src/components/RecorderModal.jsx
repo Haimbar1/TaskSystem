@@ -90,6 +90,48 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
     const lock = wakeLock.current;
     wakeLock.current = null;
     lock?.release?.().catch(() => {});
+    stopKeepAlive();
+  }
+  // Fallbacks for a phone without Wake Lock (older iPhone / some browsers) and for a screen that is locked:
+  // a muted video playing from a canvas keeps the screen on, and on Android a silent looping sound keeps the
+  // page (and its microphone) alive in the background. Not on iPhone: playing sound there takes the audio
+  // session from the microphone.
+  const keepAlive = useRef(null);
+  function startKeepAlive() {
+    if (keepAlive.current) return;
+    const k = {};
+    try {
+      if (!('wakeLock' in navigator)) {
+        const c = document.createElement('canvas');
+        c.width = c.height = 2;
+        const v = document.createElement('video');
+        v.muted = true; v.loop = true; v.setAttribute('playsinline', ''); v.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none';
+        v.srcObject = c.captureStream(1);
+        document.body.appendChild(v);
+        v.play().catch(() => {});
+        k.video = v;
+      }
+      if (!/iPad|iPhone|iPod/.test(navigator.userAgent)) {
+        const n = 8000, buf = new ArrayBuffer(44 + n * 2), dv = new DataView(buf);
+        const w = (o, t) => [...t].forEach((ch, i) => dv.setUint8(o + i, ch.charCodeAt(0)));
+        w(0, 'RIFF'); dv.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true);
+        dv.setUint16(22, 1, true); dv.setUint32(24, 8000, true); dv.setUint32(28, 16000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+        w(36, 'data'); dv.setUint32(40, n * 2, true);
+        const a = new Audio(URL.createObjectURL(new Blob([buf], { type: 'audio/wav' })));
+        a.loop = true; a.volume = 0.01;
+        a.play().catch(() => {});
+        k.audio = a;
+        if ('mediaSession' in navigator && window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata({ title: 'מקליט פגישה…' });
+      }
+    } catch { /* best effort */ }
+    keepAlive.current = k;
+  }
+  function stopKeepAlive() {
+    const k = keepAlive.current;
+    keepAlive.current = null;
+    if (!k) return;
+    k.video?.pause(); k.video?.remove();
+    if (k.audio) { k.audio.pause(); URL.revokeObjectURL(k.audio.src); }
   }
   function watchStream(s) {
     s.getAudioTracks().forEach((t) => {
@@ -137,6 +179,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
   useEffect(() => {
     if (recState === 'idle') return undefined;
     holdScreen();
+    startKeepAlive();
     const back = () => {
       if (document.visibilityState !== 'visible') return;
       holdScreen();

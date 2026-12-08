@@ -56,6 +56,12 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
   const pieceNo = useRef(0);
   const [minimized, setMinimized] = useState(false); // the window is hidden, the recording goes on
   const [backup, setBackup] = useState(null); // an unfinished recording found from an earlier time
+  const [interrupted, setInterrupted] = useState(false); // the phone took the microphone away (screen off / another app)
+  const [gapNote, setGapNote] = useState(''); // said after the recording was reconnected
+  const wakeLock = useRef(null);
+  const lostAt = useRef(0);
+  const recStateRef = useRef('idle');
+  recStateRef.current = recState;
 
   useEffect(() => {
     api.getUsers().then(setUsers).catch(() => {});
@@ -64,8 +70,87 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
       finishing.current = true; // the stopping tracks must not start another piece
       clearInterval(timer.current);
       stream.current?.getTracks().forEach((t) => t.stop());
+      releaseScreen();
     };
   }, []);
+
+  // A phone that goes to sleep stops the microphone (Haim, 2026-12-08: "the recording stops when the phone
+  // sleeps"). While recording: keep the screen awake (Wake Lock — the browser drops it whenever the page is
+  // hidden, so it is taken again on return), and if the microphone was cut anyway, reconnect it the moment
+  // the person is back and say how much is missing.
+  async function holdScreen() {
+    try {
+      if (!('wakeLock' in navigator) || wakeLock.current) return;
+      const lock = await navigator.wakeLock.request('screen');
+      wakeLock.current = lock;
+      lock.addEventListener('release', () => { if (wakeLock.current === lock) wakeLock.current = null; });
+    } catch { /* not supported / refused: the warning below still shows */ }
+  }
+  function releaseScreen() {
+    const lock = wakeLock.current;
+    wakeLock.current = null;
+    lock?.release?.().catch(() => {});
+  }
+  function watchStream(s) {
+    s.getAudioTracks().forEach((t) => {
+      const lost = () => {
+        if (stream.current !== s || finishing.current) return;
+        if (!lostAt.current) lostAt.current = Date.now();
+        setInterrupted(true);
+      };
+      t.onended = lost;
+      t.onmute = lost;
+      t.onunmute = () => {
+        if (stream.current !== s || t.readyState !== 'live') return;
+        noteGap();
+      };
+    });
+  }
+  function noteGap() {
+    if (lostAt.current) {
+      const secs = Math.round((Date.now() - lostAt.current) / 1000);
+      if (secs >= 3) setGapNote(`ההקלטה נקטעה כ-${secs >= 60 ? `${Math.round(secs / 60)} דקות` : `${secs} שניות`} (המסך כבה או שאפליקציה אחרת תפסה את המיקרופון). ההקלטה חודשה והקטע החסר לא נשמר.`);
+    }
+    lostAt.current = 0;
+    setInterrupted(false);
+  }
+  async function reconnect() {
+    if (finishing.current || recStateRef.current !== 'recording') return;
+    const live = stream.current?.getAudioTracks().some((t) => t.readyState === 'live' && !t.muted);
+    if (live && recorder.current?.state === 'recording') { if (interruptedRef.current) noteGap(); return; }
+    try {
+      const fresh = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.current?.getTracks().forEach((t) => t.stop());
+      stream.current = fresh;
+      watchStream(fresh);
+      // the cut piece is closed (its onstop starts the next one on the new stream); one already closed is replaced
+      if (recorder.current && recorder.current.state !== 'inactive') recorder.current.stop();
+      else startPiece();
+      noteGap();
+    } catch {
+      setInterrupted(true); // a phone may need a tap on the button below to give the microphone back
+    }
+  }
+  const interruptedRef = useRef(false);
+  interruptedRef.current = interrupted;
+
+  useEffect(() => {
+    if (recState === 'idle') return undefined;
+    holdScreen();
+    const back = () => {
+      if (document.visibilityState !== 'visible') return;
+      holdScreen();
+      reconnect();
+    };
+    document.addEventListener('visibilitychange', back);
+    window.addEventListener('pageshow', back);
+    window.addEventListener('focus', back);
+    return () => {
+      document.removeEventListener('visibilitychange', back);
+      window.removeEventListener('pageshow', back);
+      window.removeEventListener('focus', back);
+    };
+  }, [recState]);
 
   // closing or refreshing the browser tab while recording asks first (switching tabs is fine)
   useEffect(() => {
@@ -86,6 +171,10 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
     const mimeType = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].find((t) => window.MediaRecorder?.isTypeSupported?.(t));
     if (!window.MediaRecorder) return setError('הדפדפן לא תומך בהקלטה');
     mimeRef.current = mimeType;
+    watchStream(stream.current);
+    setInterrupted(false);
+    setGapNote('');
+    lostAt.current = 0;
     pieces.current = [];
     uploaded.current = [];
     finishing.current = false;
@@ -104,7 +193,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
       setSeconds((n) => n + 1);
       if (++pieceSecs.current >= SEG_SECONDS) {
         pieceSecs.current = 0;
-        recorder.current.stop(); // its onstop starts the next piece
+        if (recorder.current?.state !== 'inactive') recorder.current.stop(); // its onstop starts the next piece
       }
     }, 1000);
   }
@@ -125,6 +214,10 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
       if (finishing.current) {
         stream.current.getTracks().forEach((t) => t.stop());
         goOn();
+      } else if (stream.current.getAudioTracks().every((t) => t.readyState === 'ended')) {
+        // the phone cut the microphone: a new recorder on a dead stream would stop at once, again and again
+        if (!lostAt.current) lostAt.current = Date.now();
+        setInterrupted(true);
       } else {
         startPiece();
       }
@@ -146,6 +239,8 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
   function cancel() {
     if (!window.confirm('לבטל את ההקלטה? מה שהוקלט עד עכשיו יימחק.')) return;
     finishing.current = true;
+    releaseScreen();
+    setInterrupted(false);
     clearInterval(timer.current);
     const r = recorder.current;
     if (r) { r.onstop = null; r.ondataavailable = null; if (r.state !== 'inactive') r.stop(); }
@@ -172,7 +267,10 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
   function stop() {
     clearInterval(timer.current);
     finishing.current = true;
-    recorder.current.stop();
+    releaseScreen();
+    setInterrupted(false);
+    if (recorder.current.state !== 'inactive') recorder.current.stop();
+    else { stream.current?.getTracks().forEach((t) => t.stop()); goOn(); } // cut off and not reconnected: use what was kept
     setRecState('idle');
   }
 
@@ -325,7 +423,17 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
                 <p className="text-sm text-gray-600 text-right">הקליטו את הפגישה. אחרי ההקלטה נשאל מי השתתף, ותקבלו סיכום ותמלול.</p>
               )}
               <div className="text-3xl font-mono text-gray-800">{fmt(seconds)}</div>
-              {recState === 'recording' && <div className="text-red-600 text-sm animate-pulse">● מקליט</div>}
+              {recState === 'recording' && !interrupted && <div className="text-red-600 text-sm animate-pulse">● מקליט</div>}
+              {recState !== 'idle' && interrupted && (
+                <div className="text-sm text-red-800 bg-red-50 border border-red-300 rounded p-3 space-y-2">
+                  <div className="font-medium">⚠️ ההקלטה נקטעה — הטלפון עצר את המיקרופון (המסך כבה או אפליקציה אחרת פתוחה)</div>
+                  <button onClick={reconnect} className="px-4 py-1.5 rounded bg-red-600 hover:bg-red-500 text-white">חדש את ההקלטה</button>
+                </div>
+              )}
+              {gapNote && !interrupted && <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded p-2">{gapNote}</div>}
+              {recState === 'recording' && !interrupted && (
+                <p className="text-xs text-gray-500">המסך יישאר דלוק בזמן ההקלטה. אל תנעלו את הטלפון ואל תעברו לאפליקציה אחרת — הדפדפן עוצר את המיקרופון כשהמסך כבה.</p>
+              )}
               {recState === 'paused' && <div className="text-amber-600 text-sm">מושהה</div>}
               <div className="flex justify-center gap-2">
                 {recState === 'idle' && (

@@ -9,6 +9,37 @@ const SUMMARY_MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5';
 
 export class MissingKeyError extends Error {}
 
+// Whisper sometimes "hallucinates" a loop at the end of a segment (silence / noise): "תודה רבה תודה רבה תודה
+// רבה…" dozens of times. A word or a short phrase (up to 6 words) repeated 3 times in a row or more is cut
+// to a single occurrence; one or two repeats ("כן כן") are real speech and stay.
+export function collapseRepeats(text) {
+  const norm = (w) => w.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
+  const out = [];
+  const lines = String(text || '').split('\n');
+  for (const line of lines) {
+    const tokens = line.split(/[ \t]+/).filter(Boolean);
+    const keys = tokens.map(norm);
+    const res = [];
+    let i = 0;
+    while (i < tokens.length) {
+      let collapsed = false;
+      for (let n = 1; n <= 6 && !collapsed; n++) {
+        if (!keys[i] || i + 3 * n > tokens.length) continue;
+        let reps = 1;
+        while (i + (reps + 1) * n <= tokens.length && keys.slice(i + reps * n, i + (reps + 1) * n).every((k, j) => k && k === keys[i + j])) reps++;
+        if (reps >= 3) {
+          res.push(...tokens.slice(i, i + n));
+          i += reps * n;
+          collapsed = true;
+        }
+      }
+      if (!collapsed) res.push(tokens[i++]);
+    }
+    out.push(res.join(' '));
+  }
+  return out.join('\n');
+}
+
 // opts.language (e.g. 'he'): the language is known (dictation into a field), so Whisper is told and the
 // text is not translated. Without it the language is detected (meetings in any language).
 export async function transcribe(tenantId, buffer, mime = 'audio/webm', opts = {}) {
@@ -56,7 +87,7 @@ export async function transcribe(tenantId, buffer, mime = 'audio/webm', opts = {
     const why = data?.error?.message || res?.status || 'timeout';
     throw new Error(`התמלול נכשל: ${why}. ההקלטה נשמרה, אפשר ללחוץ שוב על "צור סיכום"`);
   }
-  const text = String(data.text || '').trim();
+  const text = collapseRepeats(String(data.text || '')).trim();
   const lang = String(data.language || '').toLowerCase();
   if (opts.language || !text || !lang || lang === 'hebrew' || lang === 'he') return text;
   return await translateToHebrew(tenantId, text, lang);
@@ -281,7 +312,7 @@ export async function formatTranscriptPart(tenantId, text, { participants = [], 
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: SUMMARY_MODEL, max_tokens: 8192, system, messages: [{ role: 'user', content: text }] }),
+    body: JSON.stringify({ model: SUMMARY_MODEL, max_tokens: 8192, system, messages: [{ role: 'user', content: collapseRepeats(text) }] }),
     signal: AbortSignal.timeout(120000),
   });
   const data = await res.json().catch(() => ({}));

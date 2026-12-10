@@ -27,30 +27,37 @@ export const WHATSAPP_FIELDS = [
 const cache = new Map();
 
 // The portal returns only the fields of `module`, and only when the business has that module.
+const lastError = new Map(); // `${portalId}|${module}` → why the last read failed (shown in explainMissingSecret)
+
 async function fetchFromPortal(portalTenantId, module = MODULE) {
   const cacheKey = `${portalTenantId}|${module}`;
   const hit = cache.get(cacheKey);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.secrets;
   const sharedSecret = process.env.SSO_SHARED_SECRET;
   if (!sharedSecret) return {};
-  try {
-    const token = jwt.sign({ typ: 'secrets', tenantId: portalTenantId, module }, sharedSecret, { expiresIn: '30s' });
-    const res = await fetch(`${PORTAL_URL}/api/sso/secrets`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token }),
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!res.ok) throw new Error(`portal ${res.status}`);
-    const data = await res.json();
-    const secrets = data?.secrets && typeof data.secrets === 'object' ? data.secrets : {};
-    cache.set(cacheKey, { at: Date.now(), secrets });
-    return secrets;
-  } catch (err) {
-    console.warn('[secrets] reading the portal vault failed:', err?.message);
-    // keep using the last good copy rather than dropping a working integration
-    return hit?.secrets || {};
+  // One retry: the meetings screen asks every module at once, and a cold portal can drop one of them.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const token = jwt.sign({ typ: 'secrets', tenantId: portalTenantId, module }, sharedSecret, { expiresIn: '30s' });
+      const res = await fetch(`${PORTAL_URL}/api/sso/secrets`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) throw new Error(`portal ${res.status}`);
+      const data = await res.json();
+      const secrets = data?.secrets && typeof data.secrets === 'object' ? data.secrets : {};
+      cache.set(cacheKey, { at: Date.now(), secrets });
+      lastError.delete(cacheKey);
+      return secrets;
+    } catch (err) {
+      lastError.set(cacheKey, err?.message || 'failed');
+      if (attempt) console.warn('[secrets] reading the portal vault failed:', module, err?.message);
+    }
   }
+  // keep using the last good copy rather than dropping a working integration
+  return hit?.secrets || {};
 }
 
 // After something else wrote a business's vault values (the WhatsApp system, whatsappSystemAccounts.js).
@@ -167,6 +174,7 @@ export async function explainMissingSecret(tenantId, key) {
   if (!process.env.SSO_SHARED_SECRET) return 'SSO_SHARED_SECRET לא מוגדר בשרת משימות, לכן אי אפשר לקרוא את הכספת של הפורטל';
   const all = await Promise.all(PORTAL_MODULES.map((m) => fetchFromPortal(portalId, m)));
   const answered = PORTAL_MODULES.filter((_, i) => Object.keys(all[i]).length);
+  const failed = PORTAL_MODULES.filter((m) => lastError.has(`${portalId}|${m}`)).map((m) => `${m} (${lastError.get(`${portalId}|${m}`)})`);
   const similar = [];
   all.forEach((secrets, i) => {
     for (const k of Object.keys(secrets)) if (/openai|gpt|whisper/i.test(k)) similar.push(`${PORTAL_MODULES[i]}:${k}`);
@@ -175,5 +183,6 @@ export async function explainMissingSecret(tenantId, key) {
   const fieldNames = PORTAL_MODULES.map((m, i) => [m, Object.keys(all[i])]).filter(([, ks]) => ks.length)
     .map(([m, ks]) => `${m}: ${ks.join(', ')}`);
   return `פורטל עסק ${portalId}: ` + (answered.length ? `הפורטל החזיר ערכים עבור המודולים ${answered.join(', ')} (שדות — ${fieldNames.join(' | ')})` : 'הפורטל לא החזיר שום ערך משום מודול (העסק בלי מודולים, או שהפורטל לא ענה)')
+    + (failed.length ? `; הקריאה מהפורטל נכשלה עבור: ${failed.join(', ')}` : '')
     + (similar.length ? `; שדות דומים: ${similar.join(', ')}` : `; לא נמצא שום שדה בשם ${key} או דומה לו`);
 }

@@ -63,13 +63,25 @@ export default function RecordingJobsToast() {
                 <span aria-hidden>{j.state === 'done' ? '✅' : j.state === 'error' ? '⚠️' : '🎙'}</span>
                 <span className="truncate">{j.title || (j.kind === 'meeting' ? 'ישיבה' : 'הודעה קולית')}</span>
               </div>
-              {j.state === 'running' && (
+              {/* Haim, 2026-12-12 — "not sure whether to wait or leave": while uploading it says plainly to keep the
+                  page open; once uploaded it says plainly that leaving is fine (the meetings page shows the progress) */}
+              {j.state === 'running' && j.background && (
+                <div className="mt-2 rounded bg-emerald-50 border border-emerald-200 p-2 text-xs text-emerald-900 space-y-1">
+                  <div className="font-medium">✅ ההקלטה הועלתה ונשמרה בשרת</div>
+                  <div>אפשר לצאת מהדף, לעבור מסך או לסגור את הטלפון — לא יקרה כלום. השרת מתמלל ומסכם לבד, והפגישה תופיע בלשונית "פגישות" כשתהיה מוכנה.</div>
+                  <div className="flex gap-3 pt-1">
+                    <button onClick={() => { close(j.key); navigate('/meetings'); }} className="px-3 py-1 rounded bg-teal-700 text-white">לפגישות</button>
+                    <button onClick={() => close(j.key)} className="text-gray-500">הבנתי, סגור</button>
+                  </div>
+                </div>
+              )}
+              {j.state === 'running' && !j.background && (
                 <>
                   <div className="mt-2 h-2 bg-gray-200 rounded overflow-hidden">
                     <div className="h-full bg-teal-600 transition-all" style={{ width: `${Math.max(j.pct, 3)}%` }} />
                   </div>
-                  <div className="text-xs text-gray-500 mt-1">
-                    {j.label} {j.pct}% — {j.background ? 'אפשר לסגור את הדף, הפגישה תופיע ברשימת הפגישות כשתהיה מוכנה' : 'אפשר להמשיך לעבוד, רק לא לסגור את הדף'}
+                  <div className="text-xs mt-1 text-amber-800 font-medium">
+                    ⏳ {j.label} {j.pct}% — {j.kind === 'meeting' ? 'חכו עם הדף פתוח עד שההעלאה תסתיים (כמה שניות עד דקה). אפשר לעבור מסך במערכת, רק לא לסגור את הדף.' : 'אפשר להמשיך לעבוד, רק לא לסגור את הדף.'}
                   </div>
                 </>
               )}

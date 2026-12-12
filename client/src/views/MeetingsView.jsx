@@ -58,6 +58,22 @@ export default function MeetingsView() {
     setJobs((list) => list.filter((x) => x.state !== 'error'));
     api.dismissAllRecordingJobs().catch(() => {});
   };
+  // a recording just uploaded (or finished) in this browser: the list is read again at once, so the
+  // "⏳ בעיבוד" line shows without a refresh (Haim, 2026-12-12)
+  useEffect(() => {
+    const seen = new Set();
+    const onJob = (e) => {
+      const d = e.detail || {};
+      if (d.kind !== 'meeting') return;
+      const mark = `${d.key}:${d.background ? 'bg' : ''}:${d.state}`;
+      if ((d.background || d.state === 'done') && !seen.has(mark)) {
+        seen.add(mark);
+        bumpRefresh?.();
+      }
+    };
+    window.addEventListener('recording-job', onJob);
+    return () => window.removeEventListener('recording-job', onJob);
+  }, [bumpRefresh]);
   async function retryJob(j) {
     setJobs((list) => list.map((x) => (x.id === j.id ? { ...x, state: 'running', error: '' } : x)));
     api.retryRecordingJob(j.id).catch(() => {}).finally(() => bumpRefresh?.());

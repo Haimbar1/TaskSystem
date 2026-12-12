@@ -56,18 +56,21 @@ export async function transcribe(tenantId, buffer, mime = 'audio/webm', opts = {
     throw new MissingKeyError('בשדה OPENAI_API_KEY בפורטל (מזהים וחיבורים) הוכנס מפתח של Anthropic (מתחיל ב-sk-ant). לתמלול צריך מפתח של OpenAI (מתחיל ב-sk-), מ-platform.openai.com/api-keys');
   }
   const ext = /mp4|m4a|aac/.test(mime) ? 'm4a' : /mpeg|mp3/.test(mime) ? 'mp3' : /ogg/.test(mime) ? 'ogg' : /wav/.test(mime) ? 'wav' : 'webm';
-  if (opts.diarize && DIARIZE_MODEL) {
-    // with voice samples first; if the model refuses them, once more without (then Whisper)
-    let voiced = opts.speakers?.length
-      ? await transcribeByVoice(key, buffer, mime, ext, opts.speakers).catch((err) => {
-          console.warn('[transcribe] with voice samples failed, trying without:', err?.message || err);
-          return null;
-        })
-      : null;
-    if (voiced == null) voiced = await transcribeByVoice(key, buffer, mime, ext).catch((err) => {
-      console.warn('[transcribe] by voice failed, falling back to Whisper:', err?.message || err);
-      return null;
+  const startedAt = Date.now();
+  if (opts.diarize && DIARIZE_MODEL && Date.now() > diarizeSlowUntil) {
+    // Separating speakers by voice gets one shared budget (90s), so Whisper still has its time inside the
+    // function's 300s limit. A timeout = the model is slow now: no second try, and the next pieces on this
+    // instance go straight to Whisper for 20 minutes (a stuck 3-minute meeting, 2026-12-12).
+    const until = Date.now() + 90000;
+    const tryVoice = (speakers) => transcribeByVoice(key, buffer, mime, ext, speakers, until - Date.now()).catch((err) => {
+      const timedOut = err?.name === 'TimeoutError' || err?.name === 'AbortError' || /timeout|aborted/i.test(String(err?.message));
+      if (timedOut) diarizeSlowUntil = Date.now() + 20 * 60000;
+      console.warn('[transcribe] by voice failed' + (speakers?.length ? ' (with samples)' : '') + ':', err?.message || err);
+      return timedOut ? 'TIMEOUT' : null;
     });
+    let voiced = opts.speakers?.length ? await tryVoice(opts.speakers) : null;
+    if (voiced == null && until - Date.now() > 20000) voiced = await tryVoice();
+    if (voiced === 'TIMEOUT') voiced = null;
     if (voiced != null) {
       if (!voiced.trim()) return '';
       // the model doesn't say the language: speech that is mostly not Hebrew is translated as before
@@ -78,7 +81,7 @@ export async function transcribe(tenantId, buffer, mime = 'audio/webm', opts = {
   }
   // OpenAI answers 5xx / 429 now and then (a 504 on a long recording): another try usually goes through.
   // The whole thing stays under the function's 300s, so each try gets what is left (at most 150s).
-  const deadline = Date.now() + 270000;
+  const deadline = startedAt + 270000;
   let res;
   let data = {};
   for (let attempt = 1; attempt <= 3; attempt++) {
@@ -120,7 +123,9 @@ export async function transcribe(tenantId, buffer, mime = 'audio/webm', opts = {
 // "[קול <speaker>-<tag>] text". The model's speaker letters start over in every request, so each piece gets
 // its own random tag: the same tag = the same voice; the same person in another piece has another tag
 // (formatTranscriptPart then names the voices from what is said — who is addressed by name, who answers).
-export async function transcribeByVoice(key, buffer, mime, ext, speakers = []) {
+let diarizeSlowUntil = 0;
+
+export async function transcribeByVoice(key, buffer, mime, ext, speakers = [], budgetMs = 90000) {
   const form = new FormData();
   form.append('file', new Blob([buffer], { type: mime }), `recording.${ext}`);
   form.append('model', DIARIZE_MODEL);
@@ -136,7 +141,7 @@ export async function transcribeByVoice(key, buffer, mime, ext, speakers = []) {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}` },
     body: form,
-    signal: AbortSignal.timeout(150000),
+    signal: AbortSignal.timeout(Math.max(5000, Math.min(budgetMs, 90000))),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);

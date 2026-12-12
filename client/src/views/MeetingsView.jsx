@@ -3,15 +3,13 @@ import { Link } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAppContext } from '../context/AppContext.jsx';
 import PageFrame from '../components/PageFrame.jsx';
-import { useRecordingActive } from '../lib/activeRecording.js';
-import RecorderModal from '../components/RecorderModal.jsx';
+import { useRecordingActive, openRecorder } from '../lib/activeRecording.js';
 
 // Only meetings are listed here; a voice note that just makes tasks is never saved as a meeting.
 export default function MeetingsView() {
   const { refreshKey } = useAppContext();
   const [meetings, setMeetings] = useState(null);
   const [error, setError] = useState('');
-  const [recording, setRecording] = useState(false);
   const recActive = useRecordingActive();
   const [q, setQ] = useState('');
 
@@ -38,7 +36,7 @@ export default function MeetingsView() {
       subtitle="ישיבות שהוקלטו: סיכום, משתתפים ונקודות לביצוע"
       actions={
         <button
-          onClick={() => setRecording(true)}
+          onClick={() => openRecorder('meeting')}
           disabled={recActive}
           title={recActive ? 'יש הקלטה פעילה — המשיכו אותה מהכפתור "חזרה להקלטה"' : undefined}
           className="px-3 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-red-600"
@@ -86,7 +84,6 @@ export default function MeetingsView() {
           </div>
         ))}
       </div>
-      {recording && <RecorderModal initialKind="meeting" onClose={() => setRecording(false)} />}
     </PageFrame>
   );
 }

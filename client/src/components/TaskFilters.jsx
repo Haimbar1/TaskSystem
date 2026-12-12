@@ -3,8 +3,7 @@ import { api } from '../api.js';
 import { ensureActingUser, useActingUserId } from '../actingUser.js';
 import { useAppContext } from '../context/AppContext.jsx';
 import { EMPTY_FILTERS } from '../taskFilters.js';
-import { useRecordingActive } from '../lib/activeRecording.js';
-import RecorderModal from './RecorderModal.jsx';
+import { useRecordingActive, openRecorder } from '../lib/activeRecording.js';
 
 // The task search bar, shared by the table and both Kanbans (state in AppContext, so it stays when
 // switching views; see taskFilters.js).
@@ -16,7 +15,6 @@ const WHO = { '': 'כל הפותחים', created: 'נפתחו ע״י', mine: 'נ
 export default function TaskFilters() {
   const { filters, setFilters, user } = useAppContext();
   const [users, setUsers] = useState([]);
-  const [recording, setRecording] = useState(false);
   const recActive = useRecordingActive();
   useEffect(() => {
     api.getUsers().then(setUsers).catch(console.error);
@@ -41,14 +39,13 @@ export default function TaskFilters() {
       {/* Recording sits in the page, next to the search (Haim, 2026-12-05): speak a task, it is turned into tasks to review */}
       <button
         type="button"
-        onClick={() => setRecording(true)}
+        onClick={() => openRecorder('tasks')}
         disabled={recActive}
         title={recActive ? 'יש הקלטה פעילה — המשיכו אותה מהכפתור "חזרה להקלטה"' : 'הקלטה קולית שהופכת למשימות'}
         className="whitespace-nowrap px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-sm font-medium shadow-sm disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-red-600"
       >
         {recActive ? '● הקלטה פעילה…' : '🎙 הקלטת משימה חדשה'}
       </button>
-      {recording && <RecorderModal initialKind="tasks" onClose={() => setRecording(false)} />}
       <input
         type="search"
         value={text}

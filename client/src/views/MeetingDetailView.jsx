@@ -7,6 +7,7 @@ import TranscriptPanel from '../components/TranscriptPanel.jsx';
 import ActionItemsEditor from '../components/ActionItemsEditor.jsx';
 import MeetingInfographic from '../components/MeetingInfographic.jsx';
 import VoiceInput, { appendSpoken } from '../components/VoiceInput.jsx';
+import { useRecordingActive, openRecorder } from '../lib/activeRecording.js';
 
 const toDate = (v) => (v ? String(v).slice(0, 10) : null);
 
@@ -16,6 +17,7 @@ export default function MeetingDetailView() {
   const found = sp.get('q') || ''; // arrived from a search: the transcript opens with the words marked
   const navigate = useNavigate();
   const { bumpRefresh } = useAppContext();
+  const recActive = useRecordingActive();
   const [m, setM] = useState(null);
   const [users, setUsers] = useState([]);
   const [msg, setMsg] = useState('');
@@ -94,7 +96,13 @@ export default function MeetingDetailView() {
         : [...m.participants, { user_id: u.id, name: u.name, phone: '' }],
     });
 
-  if (error && !m) return <div className="p-4 text-red-700">{error}</div>;
+  if (error && !m)
+    return (
+      <div className="p-4 text-red-700 space-y-3">
+        <div>{error}</div>
+        <button onClick={() => navigate('/meetings')} className="px-3 py-2 rounded-lg border border-teal-600 text-teal-700 hover:bg-teal-50 text-sm">→ חזרה לכל הפגישות</button>
+      </div>
+    );
   if (!m) return null;
   const guests = m.participants.filter((p) => !p.user_id);
   const pending = m.items.filter((i) => !i.task_id && !i.skip && i.title.trim());
@@ -115,7 +123,22 @@ export default function MeetingDetailView() {
     <PageFrame
       title={m.title || 'ישיבה'}
       subtitle={`${new Date(m.created_at).toLocaleString('he-IL', { dateStyle: 'medium', timeStyle: 'short' })}${m.created_by_name ? ` · ${m.created_by_name}` : ''}`}
-      actions={<button onClick={() => navigate('/meetings')} className="text-sm text-teal-700 hover:underline">← כל הפגישות</button>}
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
+          {/* a clear way out of a meeting, and a new recording from here (Haim, 2026-12-12) */}
+          <button onClick={() => navigate('/meetings')} className="px-3 py-2 rounded-lg border border-teal-600 text-teal-700 hover:bg-teal-50 text-sm font-medium">
+            → חזרה לכל הפגישות
+          </button>
+          <button
+            onClick={() => openRecorder('meeting')}
+            disabled={recActive}
+            title={recActive ? 'יש הקלטה פעילה — המשיכו אותה מהכפתור "חזרה להקלטה"' : undefined}
+            className="px-3 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-red-600"
+          >
+            {recActive ? '● הקלטה פעילה…' : '🎙 הקלטת פגישה חדשה'}
+          </button>
+        </div>
+      }
     >
       <div className="space-y-5 max-w-3xl">
         {/* fixed to the screen (not sticky: the page frame clips overflow), so it is seen wherever the page is scrolled */}

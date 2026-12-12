@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
+import { isRecordingActive } from '../lib/activeRecording.js';
 
 // The messages system's icon is green (WhatsApp's color) — the 💬 emoji isn't.
 const WA_ICON = (
@@ -54,7 +55,12 @@ export default function AppSwitcher() {
     try {
       const { redirectUrl } = await api.getSwitcherToken(moduleKey);
       if (newTab) newTab.location.href = redirectUrl;
-      else window.location.href = redirectUrl;
+      // no new tab (popup blocked): during a recording never leave this tab — leaving stops the microphone
+      // (Haim, 2026-12-12: moved to the CRM mid-meeting and the recording stopped)
+      else if (isRecordingActive()) {
+        window.alert('יש הקלטה פעילה, ולכן המערכת לא תעבור באותה לשונית — זה יעצור את ההקלטה.\nהדפדפן חסם פתיחת לשונית חדשה: אשרו חלונות קופצים לאתר הזה ונסו שוב, או פתחו את ה-CRM בלשונית חדשה בעצמכם.');
+        return;
+      } else window.location.href = redirectUrl;
       setIsOpen(false);
     } catch {
       newTab?.close();

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { isRecordingActive } from '../lib/activeRecording.js';
 import { api } from '../api.js';
 
 const PORTAL_URL = 'https://portal.smartesek.com';
@@ -34,6 +35,7 @@ export default function SettingsMenu({ user, canManageUsers, onLogout }) {
   // Switching is a portal SSO login into the chosen business (creates it here if it's new).
   async function switchTenant(portalTenantId) {
     if (!portalTenantId || Number(portalTenantId) === user.activePortalTenantId) return;
+    if (isRecordingActive()) return window.alert('יש הקלטה פעילה. סיימו או בטלו אותה לפני מעבר לעסק אחר — המעבר טוען את הדף מחדש ועוצר את ההקלטה.');
     try {
       const { ssoToken } = await api.getSwitchTenantToken(Number(portalTenantId));
       window.location.href = `${API_URL}/api/auth/sso?token=${encodeURIComponent(ssoToken)}`;

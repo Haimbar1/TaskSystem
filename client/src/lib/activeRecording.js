@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 // buttons are disabled while it is (Haim, 2026-12-12: pressing "הקלטת פגישה" again stopped the recording).
 let active = false;
 
+export const isRecordingActive = () => active;
+
 export function setRecordingActive(on) {
   if (active === !!on) return;
   active = !!on;

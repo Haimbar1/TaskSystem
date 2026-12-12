@@ -254,7 +254,14 @@ router.post('/:id/send-summary', async (req, res) => {
   const m = await getMeeting(req.tenantId, req.params.id);
   if (!m) return res.status(404).json({ error: 'לא נמצא' });
   if (!m.participants.length) return res.status(400).json({ error: 'אין משתתפים' });
-  res.json(await sendMeetingSummary(req.tenantId, m));
+  // the infographic PDF drawn by the browser, base64 (optional; up to ~3 MB)
+  let pdf = null;
+  const b64 = typeof req.body?.pdf === 'string' ? req.body.pdf : '';
+  if (b64 && b64.length < 4_000_000) {
+    const buf = Buffer.from(b64, 'base64');
+    if (buf.subarray(0, 5).toString() === '%PDF-') pdf = buf;
+  }
+  res.json(await sendMeetingSummary(req.tenantId, m, { pdf, pdfName: req.body?.pdf_name }));
 });
 
 export default router;

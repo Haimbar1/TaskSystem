@@ -22,7 +22,7 @@ export default function MeetingTemplateSettings() {
       setLanguage(t.language);
     }).catch((e) => setMsg(e.message));
     // the approved templates with four variables are the ones that fit
-    api.getWhatsAppTemplates().then((d) => setApproved((d.approved || []).filter((t) => varCount(t.body) === 4))).catch(() => {});
+    api.getWhatsAppTemplates().then((d) => setApproved((d.approved_meeting || d.approved || []).filter((t) => varCount(t.body) === 4))).catch(() => {});
   }, []);
 
   if (!saved) return msg ? <p className="text-sm text-red-600 mt-5">{msg}</p> : null;
@@ -50,11 +50,14 @@ export default function MeetingTemplateSettings() {
         התבנית ששולחת את סיכום הישיבה למשתתפים. היא צריכה להיות מאושרת ב-Meta, בשפה שמצוינת כאן, ובדיוק עם ארבעה משתנים:
         {' '}{'{{1}}'} שם, {'{{2}}'} כותרת הישיבה, {'{{3}}'} תקציר, {'{{4}}'} קישור.
       </p>
+      <p className="text-sm text-gray-500 mt-1">
+        📄 האינפוגרפיקה נשלחת עם הסיכום כקובץ PDF. כדי שהקובץ יגיע לכולם תמיד — צרו (במערכת הוואטסאפ, מסך התבניות) עותק של התבנית עם כותרת מסוג "מסמך" ובחרו אותו כאן (מסומן "📄 עם PDF"). בתבנית בלי כותרת כזו הקובץ נשלח בהודעה נפרדת, ומגיע רק למי שכתב למספר העסק ב-24 השעות האחרונות.
+      </p>
       <div className="flex flex-wrap gap-2 mt-3 items-end">
         <label className="text-sm">
           <span className="text-gray-700">שם התבנית</span>
           <input list="meeting-templates" dir="ltr" value={name} onChange={(e) => setName(e.target.value.trim())} className="mt-1 block border rounded px-2 py-1.5 w-64" />
-          <datalist id="meeting-templates">{approved.map((t) => <option key={t.id} value={t.name}>{t.language}</option>)}</datalist>
+          <datalist id="meeting-templates">{approved.map((t) => <option key={t.id} value={t.name}>{t.language}{t.documentHeader ? ' · 📄 עם PDF' : ''}</option>)}</datalist>
         </label>
         <label className="text-sm">
           <span className="text-gray-700">שפה</span>

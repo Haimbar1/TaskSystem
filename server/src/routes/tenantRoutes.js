@@ -362,9 +362,11 @@ router.get('/whatsapp-templates', requireAuth, requireTenant, requireSuperAdmin,
   });
   const templatesWaba = phoneWaba || values.whatsapp_waba_id;
   const { rows: tenantRows } = await pool.query('SELECT * FROM tenants WHERE id = $1', [req.tenantId]);
-  const [approved, systemTitles] = await Promise.all([
+  const [approved, systemTitles, withDocument] = await Promise.all([
     listApprovedTemplates({ accessToken: values.whatsapp_access_token, wabaId: templatesWaba }),
     listWhatsAppTemplateNames(Number(tenantRows[0]?.portal_tenant_id) || null),
+    // the meeting summary may also use a template with a PDF header (the infographic goes in it)
+    listApprovedTemplates({ accessToken: values.whatsapp_access_token, wabaId: templatesWaba, allowDocumentHeader: true }),
   ]);
   // Meta's "does not exist / missing permissions" on the WABA = the token can't see this WABA. Say
   // so in plain words, with where each value comes from (the token and WABA ID may come from
@@ -389,6 +391,7 @@ router.get('/whatsapp-templates', requireAuth, requireTenant, requireSuperAdmin,
     // the names given on the WhatsApp system's templates screen
     system_titles: systemTitles,
     approved: approved.templates || [],
+    approved_meeting: withDocument.templates || approved.templates || [],
     approved_error: approved.error || '',
     templates_waba_id: templatesWaba || '',
     saved_waba_id: values.whatsapp_waba_id || '',

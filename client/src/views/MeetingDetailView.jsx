@@ -5,7 +5,7 @@ import { useAppContext } from '../context/AppContext.jsx';
 import PageFrame from '../components/PageFrame.jsx';
 import TranscriptPanel from '../components/TranscriptPanel.jsx';
 import ActionItemsEditor from '../components/ActionItemsEditor.jsx';
-import MeetingInfographic from '../components/MeetingInfographic.jsx';
+import MeetingInfographic, { infographicPdfBase64 } from '../components/MeetingInfographic.jsx';
 import VoiceInput, { appendSpoken } from '../components/VoiceInput.jsx';
 import { useRecordingActive, openRecorder } from '../lib/activeRecording.js';
 
@@ -257,13 +257,23 @@ export default function MeetingDetailView() {
             onClick={() =>
               run(async () => {
                 await save();
-                const r = await api.sendMeetingSummary(id);
+                // the infographic goes with it as a PDF (Haim, 2026-12-12), drawn here in the browser
+                const pdf = m.infographic ? await infographicPdfBase64({ meeting: m, users, infographic: m.infographic }) : null;
+                const r = await api.sendMeetingSummary(id, pdf ? { pdf, pdf_name: `${m.title || 'ישיבה'} - סיכום` } : {});
                 load(await api.getMeeting(id));
                 if (r.error) throw new Error(r.error);
                 if (r.held) return setMsg(`מחוץ לשעות השליחה. אפשר לשלוח ${r.sendAt}`);
                 const ok = r.results.filter((x) => x.ok).map((x) => x.name);
                 const bad = r.results.filter((x) => !x.ok);
-                setMsg(`נשלח ל: ${ok.join(', ') || '—'}${bad.length ? ` · לא נשלח: ${bad.map((x) => `${x.name} (${x.error})`).join(', ')}` : ''}`);
+                const pdfBad = r.results.filter((x) => x.ok && x.pdfError);
+                const pdfLine = r.pdfError
+                  ? ` · ⚠️ ${r.pdfError}`
+                  : r.pdfMode === 'header'
+                    ? ' · 📄 האינפוגרפיקה צורפה כ-PDF'
+                    : r.pdfMode === 'separate'
+                      ? ` · 📄 האינפוגרפיקה נשלחה כ-PDF בהודעה נפרדת${pdfBad.length ? ` (לא נשלחה ל: ${pdfBad.map((x) => x.name).join(', ')})` : ''} — מגיעה רק למי שכתב למספר העסק ב-24 השעות האחרונות`
+                      : '';
+                setMsg(`נשלח ל: ${ok.join(', ') || '—'}${bad.length ? ` · לא נשלח: ${bad.map((x) => `${x.name} (${x.error})`).join(', ')}` : ''}${pdfLine}`);
               })
             }
             className="px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-600 disabled:opacity-40 text-white text-sm font-medium"

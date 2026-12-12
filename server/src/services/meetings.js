@@ -1,6 +1,6 @@
 import { pool } from '../db.js';
 import { whatsappCredentials } from '../tenantSecrets.js';
-import { GRAPH_API_URL, toWhatsAppNumber } from './whatsapp.js';
+import { GRAPH_API_URL, toWhatsAppNumber, wabaOfPhone } from './whatsapp.js';
 import { recordMessage } from './whatsappLog.js';
 import { inSendWindowFor, nextSendTime, formatSendTime } from './sendWindow.js';
 import { getMeetingTemplate } from './whatsappTemplates.js';
@@ -197,7 +197,50 @@ const TEMPLATE = {
 // Sends the summary to every participant that has a phone (a system user's phone, or the one typed
 // for a guest), through the approved `meeting_summary` template, and logs each message.
 // Returns { held?, sendAt?, results: [{ name, ok, error? }] }; { error } when WhatsApp isn't set up.
-export async function sendMeetingSummary(tenantId, meeting) {
+// The infographic PDF goes with the summary (Haim, 2026-12-12: "attach it to the WhatsApp summary, no extra
+// click"). The browser draws it (lib/infographicCanvas.js) and sends it with the request; it is uploaded to
+// Meta once and then:
+//  - a template with a PDF ("מסמך") header → the PDF is the message's header: reaches everyone, always;
+//  - any other template → the PDF follows as its own message. Meta delivers such a message only to someone
+//    who wrote to the business number in the last 24 hours, so it may not reach everyone.
+async function uploadPdf(accessToken, phoneNumberId, pdf, filename) {
+  const form = new FormData();
+  form.append('messaging_product', 'whatsapp');
+  form.append('type', 'application/pdf');
+  form.append('file', new Blob([pdf], { type: 'application/pdf' }), filename);
+  const res = await fetch(`${GRAPH_API_URL}/${phoneNumberId}/media`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: form,
+    signal: AbortSignal.timeout(20000),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.id) throw new Error(data?.error?.error_user_msg || data?.error?.message || `HTTP ${res.status}`);
+  return data.id;
+}
+
+// does the template have a PDF header? (null when it can't be read)
+async function templateHasDocumentHeader(values, tpl) {
+  try {
+    const waba = (await wabaOfPhone({ accessToken: values.whatsapp_access_token, phoneNumberId: values.whatsapp_phone_number_id, wabaId: values.whatsapp_waba_id })) || values.whatsapp_waba_id;
+    if (!waba) return null;
+    const res = await fetch(`${GRAPH_API_URL}/${waba}/message_templates?name=${encodeURIComponent(tpl.name)}&fields=name,language,components`, {
+      headers: { Authorization: `Bearer ${values.whatsapp_access_token}` },
+      signal: AbortSignal.timeout(8000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return null;
+    const t = (data.data || []).find((x) => x.name === tpl.name && x.language === tpl.language) || (data.data || [])[0];
+    return (t?.components || []).some((c) => c.type === 'HEADER' && c.format === 'DOCUMENT');
+  } catch {
+    return null;
+  }
+}
+
+const metaError = (data, res) =>
+  data?.error ? [data.error.code && `(${data.error.code})`, data.error.error_user_msg || data.error.message].filter(Boolean).join(' ') : `HTTP ${res.status}`;
+
+export async function sendMeetingSummary(tenantId, meeting, { pdf = null, pdfName = '' } = {}) {
   const tpl = await getMeetingTemplate(tenantId);
   const { values } = await whatsappCredentials(tenantId);
   const accessToken = values.whatsapp_access_token;
@@ -214,6 +257,21 @@ export async function sendMeetingSummary(tenantId, meeting) {
   );
   const byId = new Map(users.map((u) => [u.id, u]));
   const results = [];
+  const filename = `${(pdfName || meeting.title || 'סיכום ישיבה').replace(/[\\/:*?"<>|]/g, ' ').trim().slice(0, 80)}.pdf`;
+  const docHeader = await templateHasDocumentHeader(values, tpl);
+  let mediaId = null;
+  let pdfError = null;
+  if (pdf) {
+    try {
+      mediaId = await uploadPdf(accessToken, phoneNumberId, pdf, filename);
+    } catch (err) {
+      pdfError = `האינפוגרפיקה לא הועלתה לוואטסאפ: ${err.message}`;
+      console.warn('[meeting summary] pdf upload failed:', err.message);
+    }
+  }
+  if (docHeader && !mediaId) {
+    return { error: pdfError || 'תבנית הסיכום שנבחרה מצרפת קובץ PDF, ואין לפגישה הזו אינפוגרפיקה. צרו אינפוגרפיקה ("✨ צור אינפוגרפיקה מהסיכום") ושלחו שוב.' };
+  }
   for (const p of meeting.participants) {
     const u = p.user_id ? byId.get(p.user_id) : null;
     const name = u?.name || p.name;
@@ -239,16 +297,38 @@ export async function sendMeetingSummary(tenantId, meeting) {
           template: {
             name: tpl.name,
             language: { code: tpl.language },
-            components: [{ type: 'body', parameters: params.map((text) => ({ type: 'text', text })) }],
+            components: [
+              ...(docHeader ? [{ type: 'header', parameters: [{ type: 'document', document: { id: mediaId, filename } }] }] : []),
+              { type: 'body', parameters: params.map((text) => ({ type: 'text', text })) },
+            ],
           },
         }),
         signal: AbortSignal.timeout(10000),
       });
       const data = await res.json().catch(() => null);
       if (res.ok) wamid = data?.messages?.[0]?.id || null;
-      else error = data?.error ? [data.error.code && `(${data.error.code})`, data.error.error_user_msg || data.error.message].filter(Boolean).join(' ') : `HTTP ${res.status}`;
+      else error = metaError(data, res);
     } catch (err) {
       error = err?.message || 'network error';
+    }
+    // the PDF as its own message, right after the summary (a template without a PDF header)
+    let pdfSent = docHeader && !error ? 'header' : null;
+    let pdfFail = null;
+    if (!error && mediaId && !docHeader) {
+      try {
+        const r2 = await fetch(`${GRAPH_API_URL}/${phoneNumberId}/messages`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'document', document: { id: mediaId, filename } }),
+          signal: AbortSignal.timeout(10000),
+        });
+        const d2 = await r2.json().catch(() => null);
+        if (r2.ok) pdfSent = 'separate';
+        else pdfFail = metaError(d2, r2);
+        await recordMessage({ ...logBase, eventType: 'meeting_infographic', templateName: null, to, text: `📄 ${filename}`, wamid: d2?.messages?.[0]?.id || null, status: r2.ok ? 'accepted' : 'failed', error: pdfFail });
+      } catch (err) {
+        pdfFail = err?.message || 'network error';
+      }
     }
     await recordMessage({
       ...logBase,
@@ -258,12 +338,12 @@ export async function sendMeetingSummary(tenantId, meeting) {
       status: error ? 'failed' : 'accepted',
       error,
     });
-    results.push({ name, ok: !error, error: error || undefined });
+    results.push({ name, ok: !error, error: error || undefined, pdf: pdfSent || undefined, pdfError: pdfFail || undefined });
   }
   if (results.some((r) => r.ok)) {
     await pool.query('UPDATE meetings SET summary_sent_at = now() WHERE id = $1', [meeting.id]);
   }
-  return { results };
+  return { results, pdfError: pdfError || undefined, pdfMode: mediaId ? (docHeader ? 'header' : 'separate') : undefined };
 }
 
 // The transcript laid out for reading (paragraphs, a speaker per paragraph), made piece by piece

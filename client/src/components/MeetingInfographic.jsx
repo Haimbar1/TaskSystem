@@ -81,6 +81,18 @@ export function InfographicCard({ meeting, users, infographic, cardRef }) {
 
 const toBlob = (canvas, type, q) =>
   new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('לא הצלחתי ליצור את הקובץ'))), type, q));
+// the PDF as base64, for sending it with the WhatsApp summary (MeetingDetailView); null when it can't be made
+export async function infographicPdfBase64(data) {
+  try {
+    const blob = new Blob([await cardToPdf(data)]);
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  } catch {
+    return null;
+  }
+}
 async function cardToPdf(data) {
   const canvas = drawInfographic(data);
   const jpeg = new Uint8Array(await (await toBlob(canvas, 'image/jpeg', 0.9)).arrayBuffer());

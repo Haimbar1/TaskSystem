@@ -149,7 +149,7 @@ export const api = {
   createTasksFromItems: (data) =>
     request('/api/meetings/create-tasks', { method: 'POST', body: JSON.stringify({ created_by: getActingUserId() || undefined, ...data }) }),
   makeMeetingInfographic: (id) => request(`/api/meetings/${id}/infographic`, { method: 'POST' }),
-  sendMeetingSummary: (id) => request(`/api/meetings/${id}/send-summary`, { method: 'POST' }),
+  sendMeetingSummary: (id, body = {}) => request(`/api/meetings/${id}/send-summary`, { method: 'POST', body: JSON.stringify(body) }),
   getUsers: () => request('/api/users'),
   getVoices: () => request('/api/users/voices'),
   saveVoice: (id, audio, mime) => request(`/api/users/${id}/voice`, { method: 'PUT', body: JSON.stringify({ audio, mime }) }),

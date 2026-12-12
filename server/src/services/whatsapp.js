@@ -72,7 +72,7 @@ export async function wabaOfPhone({ accessToken, phoneNumberId, wabaId }) {
 // The WABA's approved templates the task system can send: only ones whose variables are all in the
 // body (a header or button variable, or a media header, needs values it can't fill). Returns
 // { templates: [{ id, name, language, category, body, header, footer, buttons }] } or { error } (Meta's message).
-export async function listApprovedTemplates({ accessToken, wabaId }) {
+export async function listApprovedTemplates({ accessToken, wabaId, allowDocumentHeader = false }) {
   if (!accessToken || !wabaId) return { error: 'חסרים Access Token או WABA ID' };
   try {
     const res = await fetch(
@@ -88,7 +88,9 @@ export async function listApprovedTemplates({ accessToken, wabaId }) {
       const body = components.find((c) => c.type === 'BODY')?.text || '';
       const header = components.find((c) => c.type === 'HEADER');
       const buttons = components.find((c) => c.type === 'BUTTONS')?.buttons || [];
-      if (header && (header.format !== 'TEXT' || /\{\{/.test(header.text || ''))) continue;
+      // a PDF header is only for the meeting summary (it attaches the infographic); the task messages can't fill it
+      const documentHeader = header?.format === 'DOCUMENT';
+      if (header && !(documentHeader && allowDocumentHeader) && (header.format !== 'TEXT' || /\{\{/.test(header.text || ''))) continue;
       if (buttons.some((b) => /\{\{/.test(b.url || '') || b.type === 'COPY_CODE' || b.type === 'OTP')) continue;
       // header / footer / buttons only for the settings screen's preview — the send fills the body alone
       templates.push({
@@ -97,7 +99,8 @@ export async function listApprovedTemplates({ accessToken, wabaId }) {
         language: t.language,
         category: t.category,
         body,
-        header: header?.text || '',
+        header: documentHeader ? '📄 קובץ PDF' : header?.text || '',
+        documentHeader: documentHeader || undefined,
         footer: components.find((c) => c.type === 'FOOTER')?.text || '',
         buttons: buttons.map((b) => b.text).filter(Boolean),
       });

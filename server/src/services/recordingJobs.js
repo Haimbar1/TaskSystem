@@ -134,11 +134,6 @@ export async function dismissRecordingJobs(tenantId, id = null) {
   return rowCount;
 }
 
-// Best effort right after the enqueue (the browser's own /run call and the cron are what count on Vercel).
-export function runJobSoon(id) {
-  setImmediate(() => processRecordingJob(id).catch((e) => console.error('runJobSoon failed:', e)));
-}
-
 // The cron: every job waiting or whose run died. Stops starting new ones near the function's limit.
 export async function processDueRecordingJobs(budgetMs = 240000) {
   await ensure();

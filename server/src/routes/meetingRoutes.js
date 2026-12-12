@@ -5,7 +5,7 @@ import { requireActor } from '../services/auditLog.js';
 import { resolveCreatorId, createTaskRecord } from '../services/taskCreate.js';
 import { transcribe, formatTranscriptPart, makeInfographic, MissingKeyError } from '../services/aiClient.js';
 import { analyzeUploads } from '../services/recordingAnalysis.js';
-import { enqueueRecordingJob, getRecordingJob, listOpenRecordingJobs, processRecordingJob, runJobSoon, requeueRecordingJob, dismissRecordingJobs } from '../services/recordingJobs.js';
+import { enqueueRecordingJob, getRecordingJob, listOpenRecordingJobs, processRecordingJob, requeueRecordingJob, dismissRecordingJobs } from '../services/recordingJobs.js';
 import {
   CHUNK_MAX_BYTES, saveChunk, readAudio, getTranscript, saveTranscript, finishUpload, getMeeting, listMeetings, splitTranscript, saveFormattedPart, replaceParticipants, replaceItems,
   ensureMeetingTables, sendMeetingSummary,
@@ -78,7 +78,9 @@ router.post('/jobs', async (req, res) => {
   if (!Array.isArray(upload_ids) || !upload_ids.length || !upload_ids.every(isUuid)) return res.status(400).json({ error: 'בקשה לא תקינה' });
   const creatorId = await resolveCreatorId(req);
   const job = await enqueueRecordingJob(req.tenantId, creatorId, { upload_ids, file_groups, mime, title, hint, participants, no_tasks });
-  runJobSoon(job.id);
+  // Not started here: on Vercel a function is frozen once it has answered, so work started after the answer
+  // stalls (it claimed the job, then sat frozen, and the browser's /run found it taken — a 3-minute meeting
+  // waited ~6 minutes for the cron, 2026-12-12). The browser's POST /jobs/:id/run does it, the cron backs it up.
   res.status(202).json(job);
 });
 

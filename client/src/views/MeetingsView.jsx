@@ -51,7 +51,7 @@ export default function MeetingsView() {
           prevWorking = working;
           if (working) timer = setTimeout(read, 10000);
         })
-        .catch(() => {});
+        .catch(() => { if (alive) timer = setTimeout(read, 10000); }); // the network: try again, don't stop
     read();
     return () => { alive = false; clearTimeout(timer); };
   }, [refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps

@@ -32,19 +32,31 @@ export function dismissRecordingJob(key) {
   jobs.delete(key);
 }
 
+// Server jobs this page is watching right now (MeetingJobsWatcher leaves those to the toast below).
+const watching = new Set();
+export const isWatchingServerJob = (id) => watching.has(id);
+
 // Waits for the server's background job (it works on its own; this only shows the result while the page is open).
+// A failed read (the phone's network, the screen off) is not a failure of the job: it just tries again.
 async function watchServerJob(job) {
-  api.runRecordingJob(job.serverJob.id).catch(() => {});
-  for (;;) {
-    await new Promise((r) => setTimeout(r, 6000));
-    const s = await api.getRecordingJob(job.serverJob.id);
-    if (s.state === 'done') {
-      job.result = { meetingId: s.meeting_id };
-      job.state = 'done';
-      emit(job);
-      return;
+  const id = job.serverJob.id;
+  watching.add(id);
+  try {
+    api.runRecordingJob(id).catch(() => {});
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 6000));
+      const s = await api.getRecordingJob(id).catch(() => null);
+      if (!s) continue;
+      if (s.state === 'done') {
+        job.result = { meetingId: s.meeting_id };
+        job.state = 'done';
+        emit(job);
+        return;
+      }
+      if (s.state === 'error') throw new Error(s.error || 'העיבוד נכשל');
     }
-    if (s.state === 'error') throw new Error(s.error || 'העיבוד נכשל');
+  } finally {
+    watching.delete(id);
   }
 }
 

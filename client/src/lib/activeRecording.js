@@ -1,0 +1,22 @@
+import { useEffect, useState } from 'react';
+
+// Whether a recording is going on right now (recording or paused), anywhere in the app. The "🎙 הקלטת…"
+// buttons are disabled while it is (Haim, 2026-12-12: pressing "הקלטת פגישה" again stopped the recording).
+let active = false;
+
+export function setRecordingActive(on) {
+  if (active === !!on) return;
+  active = !!on;
+  window.dispatchEvent(new CustomEvent('recording-active', { detail: active }));
+}
+
+export function useRecordingActive() {
+  const [on, setOn] = useState(active);
+  useEffect(() => {
+    const h = (e) => setOn(e.detail);
+    window.addEventListener('recording-active', h);
+    setOn(active);
+    return () => window.removeEventListener('recording-active', h);
+  }, []);
+  return on;
+}

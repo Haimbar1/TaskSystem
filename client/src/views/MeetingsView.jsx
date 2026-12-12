@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAppContext } from '../context/AppContext.jsx';
 import PageFrame from '../components/PageFrame.jsx';
+import { useRecordingActive } from '../lib/activeRecording.js';
 import RecorderModal from '../components/RecorderModal.jsx';
 
 // Only meetings are listed here; a voice note that just makes tasks is never saved as a meeting.
@@ -11,6 +12,7 @@ export default function MeetingsView() {
   const [meetings, setMeetings] = useState(null);
   const [error, setError] = useState('');
   const [recording, setRecording] = useState(false);
+  const recActive = useRecordingActive();
   const [q, setQ] = useState('');
 
   // search covers the title, the summary and the full transcript (what someone said)
@@ -35,8 +37,13 @@ export default function MeetingsView() {
       title="פגישות"
       subtitle="ישיבות שהוקלטו: סיכום, משתתפים ונקודות לביצוע"
       actions={
-        <button onClick={() => setRecording(true)} className="px-3 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-sm font-medium">
-          🎙 הקלטת פגישה חדשה
+        <button
+          onClick={() => setRecording(true)}
+          disabled={recActive}
+          title={recActive ? 'יש הקלטה פעילה — המשיכו אותה מהכפתור "חזרה להקלטה"' : undefined}
+          className="px-3 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-red-600"
+        >
+          {recActive ? '● הקלטה פעילה…' : '🎙 הקלטת פגישה חדשה'}
         </button>
       }
     >

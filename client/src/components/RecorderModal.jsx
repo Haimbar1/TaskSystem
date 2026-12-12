@@ -7,6 +7,7 @@ import VoiceInput, { appendSpoken } from './VoiceInput.jsx';
 import { splitAudioFile, MAX_SINGLE } from '../lib/audioSplit.js';
 import { pickFromGoogleDrive } from '../lib/googleDrive.js';
 import { startRecordingJob } from '../lib/recordingJobs.js';
+import { setRecordingActive } from '../lib/activeRecording.js';
 import { backupChunk, clearRecordingBackup, findRecordingBackup } from '../lib/recordingBackup.js';
 
 // Record → questions → analysis → review.
@@ -62,12 +63,14 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
   const lostAt = useRef(0);
   const recStateRef = useRef('idle');
   recStateRef.current = recState;
+  useEffect(() => { setRecordingActive(recState !== 'idle'); }, [recState]);
 
   useEffect(() => {
     api.getUsers().then(setUsers).catch(() => {});
     if (!review) findRecordingBackup().then(setBackup);
     return () => {
       finishing.current = true; // the stopping tracks must not start another piece
+      setRecordingActive(false);
       clearInterval(timer.current);
       stream.current?.getTracks().forEach((t) => t.stop());
       releaseScreen();

@@ -47,6 +47,10 @@ export default function AppSwitcher() {
   }, [isOpen]);
 
   async function handleLaunch(moduleKey) {
+    // On a phone a page in a background tab loses the microphone, so even a new tab stops a recording:
+    // ask first (Haim, 2026-12-12 — went to the CRM from this menu mid-meeting and the recording stopped)
+    const phone = window.matchMedia?.('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    if (isRecordingActive() && phone && !window.confirm('יש הקלטה פעילה.\nבטלפון, מעבר למערכת אחרת עוצר את המיקרופון — ההקלטה תיעצר עד שתחזרו לכאן, והקטע שבאמצע לא יוקלט.\n\nלעבור בכל זאת?')) return;
     setLaunchingKey(moduleKey);
     // Open the tab synchronously in direct response to the click (opening it after the
     // await gets popup-blocked). No 'noreferrer' flag: it makes window.open return null.
@@ -93,6 +97,10 @@ export default function AppSwitcher() {
             <div className="grid grid-cols-3 gap-2">
               <a
                 href="https://portal.smartesek.com"
+                onClick={(e) => {
+                  const phone = window.matchMedia?.('(pointer: coarse)').matches;
+                  if (isRecordingActive() && phone && !window.confirm('יש הקלטה פעילה. בטלפון, מעבר לפורטל עוצר את ההקלטה עד שתחזרו לכאן. לעבור בכל זאת?')) e.preventDefault();
+                }}
                 target="_blank"
                 rel="noreferrer"
                 title="מעבר לפורטל"

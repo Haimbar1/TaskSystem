@@ -5,6 +5,7 @@ import { useAppContext } from '../context/AppContext.jsx';
 import PageFrame from '../components/PageFrame.jsx';
 import { useRecordingActive, openRecorder } from '../lib/activeRecording.js';
 import { findRecordingBackup } from '../lib/recordingBackup.js';
+import VoiceSamplesModal from '../components/VoiceSamplesModal.jsx';
 
 // Only meetings are listed here; a voice note that just makes tasks is never saved as a meeting.
 export default function MeetingsView() {
@@ -12,6 +13,7 @@ export default function MeetingsView() {
   const [meetings, setMeetings] = useState(null);
   const [error, setError] = useState('');
   const recActive = useRecordingActive();
+  const [voicesOpen, setVoicesOpen] = useState(false);
   // an unfinished recording kept in this browser (left before its summary): always offered here
   const [unfinished, setUnfinished] = useState(null);
   useEffect(() => {
@@ -42,6 +44,20 @@ export default function MeetingsView() {
     read();
     return () => { alive = false; clearTimeout(timer); };
   }, [refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const failed = jobs.filter((j) => j.state === 'error');
+  const [showFailed, setShowFailed] = useState(false);
+  // a short Hebrew reason (old jobs still carry Anthropic's English message)
+  const failReason = (e) =>
+    /credit balance|billing|נגמר הקרדיט/i.test(e || '') ? 'נגמר הקרדיט במפתח Anthropic — אחרי טעינת קרדיט לחצו "נסה שוב"' : e || 'שגיאה לא ידועה';
+  const dismiss = (j) => {
+    setJobs((list) => list.filter((x) => x.id !== j.id));
+    api.dismissRecordingJob(j.id).catch(() => {});
+  };
+  const dismissAll = () => {
+    if (!window.confirm(`להסיר את ${failed.length === 1 ? 'ההודעה' : `כל ${failed.length} ההודעות`} על סיכומים שנכשלו? הפגישות האלה לא יסוכמו.`)) return;
+    setJobs((list) => list.filter((x) => x.state !== 'error'));
+    api.dismissAllRecordingJobs().catch(() => {});
+  };
   async function retryJob(j) {
     setJobs((list) => list.map((x) => (x.id === j.id ? { ...x, state: 'running', error: '' } : x)));
     api.retryRecordingJob(j.id).catch(() => {}).finally(() => bumpRefresh?.());
@@ -69,6 +85,10 @@ export default function MeetingsView() {
       title="פגישות"
       subtitle="ישיבות שהוקלטו: סיכום, משתתפים ונקודות לביצוע"
       actions={
+        <div className="flex flex-wrap gap-2">
+        <button onClick={() => setVoicesOpen(true)} className="px-3 py-2 rounded-lg border border-teal-600 text-teal-700 hover:bg-teal-50 text-sm font-medium" title="דגימת קול לכל משתתף — כדי לזהות מי מדבר בפגישות">
+          🗣️ זיהוי קולות
+        </button>
         <button
           onClick={() => openRecorder('meeting')}
           disabled={recActive}
@@ -77,6 +97,7 @@ export default function MeetingsView() {
         >
           {recActive ? '● הקלטה פעילה…' : '🎙 הקלטת פגישה חדשה'}
         </button>
+        </div>
       }
     >
       <input
@@ -92,25 +113,45 @@ export default function MeetingsView() {
           <button onClick={() => openRecorder('meeting', { restore: true })} className="px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white">שחזר וסכם</button>
         </div>
       )}
-      {jobs.map((j) => (
-        <div
-          key={j.id}
-          className={`mb-2 rounded-lg border p-3 text-sm flex flex-wrap items-center justify-between gap-2 ${j.state === 'error' ? 'border-red-300 bg-red-50 text-red-900' : 'border-teal-200 bg-teal-50 text-teal-900'}`}
-        >
-          <div>
-            <div className="font-medium">
-              {j.state === 'error' ? '⚠️ הסיכום נכשל' : '⏳ הפגישה בעיבוד — השרת מתמלל ומסכם'}: {j.title || 'ישיבה'} ·{' '}
-              {new Date(j.created_at).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' })}
-            </div>
-            <div className="text-xs mt-0.5">
-              {j.state === 'error' ? j.error || 'שגיאה לא ידועה' : 'אפשר לצאת מהדף. הפגישה תופיע ברשימה כשתהיה מוכנה (בפגישה ארוכה זה יכול לקחת כמה דקות).'}
-            </div>
+      {jobs.filter((j) => j.state !== 'error').map((j) => (
+        <div key={j.id} className="mb-2 rounded-lg border border-teal-200 bg-teal-50 text-teal-900 p-3 text-sm">
+          <div className="font-medium">
+            ⏳ הפגישה בעיבוד — השרת מתמלל ומסכם: {j.title || 'ישיבה'} · {new Date(j.created_at).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' })}
           </div>
-          {j.state === 'error' && (
-            <button onClick={() => retryJob(j)} className="px-3 py-1.5 rounded bg-red-600 hover:bg-red-500 text-white">נסה שוב</button>
-          )}
+          <div className="text-xs mt-0.5">אפשר לצאת מהדף. הפגישה תופיע ברשימה כשתהיה מוכנה (בפגישה ארוכה זה יכול לקחת כמה דקות).</div>
         </div>
       ))}
+      {failed.length > 0 && (
+        <div className="mb-3 rounded-lg border border-red-300 bg-red-50 text-red-900 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2 p-3">
+            <button onClick={() => setShowFailed((v) => !v)} className="font-medium text-right">
+              ⚠️ {failed.length === 1 ? 'סיכום אחד נכשל' : `${failed.length} סיכומים נכשלו`} {showFailed ? '▴' : '▾'}
+            </button>
+            <div className="flex gap-2">
+              {failed.length > 1 && (
+                <button onClick={() => failed.forEach(retryJob)} className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-500 text-white">נסה שוב את כולם</button>
+              )}
+              <button onClick={dismissAll} className="px-2.5 py-1 rounded border border-red-300 hover:bg-red-100">🗑 הסר את כולם</button>
+            </div>
+          </div>
+          {showFailed && (
+            <div className="border-t border-red-200 divide-y divide-red-100">
+              {failed.map((j) => (
+                <div key={j.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                  <div className="min-w-0">
+                    <div>{j.title || 'ישיבה'} · {new Date(j.created_at).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' })}</div>
+                    <div className="text-xs text-red-700">{failReason(j.error)}</div>
+                  </div>
+                  <div className="flex gap-2">
+                    <button onClick={() => retryJob(j)} className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-500 text-white">נסה שוב</button>
+                    <button onClick={() => dismiss(j)} className="px-2 py-1 rounded border border-red-300 hover:bg-red-100" title="הסר" aria-label="הסר">✕</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       {error && <div className="text-sm text-red-700 mb-2">{error}</div>}
       {meetings && !meetings.length && (
         <p className="text-sm text-gray-500 p-4">{q.trim() ? 'לא נמצאה פגישה עם הטקסט הזה.' : 'עוד אין פגישות. הקליטו ישיבה וסמנו אותה כ"ישיבה".'}</p>
@@ -143,6 +184,7 @@ export default function MeetingsView() {
           </div>
         ))}
       </div>
+      {voicesOpen && <VoiceSamplesModal onClose={() => setVoicesOpen(false)} />}
     </PageFrame>
   );
 }

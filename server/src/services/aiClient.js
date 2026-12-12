@@ -57,14 +57,21 @@ export async function transcribe(tenantId, buffer, mime = 'audio/webm', opts = {
   }
   const ext = /mp4|m4a|aac/.test(mime) ? 'm4a' : /mpeg|mp3/.test(mime) ? 'mp3' : /ogg/.test(mime) ? 'ogg' : /wav/.test(mime) ? 'wav' : 'webm';
   if (opts.diarize && DIARIZE_MODEL) {
-    const voiced = await transcribeByVoice(key, buffer, mime, ext).catch((err) => {
+    // with voice samples first; if the model refuses them, once more without (then Whisper)
+    let voiced = opts.speakers?.length
+      ? await transcribeByVoice(key, buffer, mime, ext, opts.speakers).catch((err) => {
+          console.warn('[transcribe] with voice samples failed, trying without:', err?.message || err);
+          return null;
+        })
+      : null;
+    if (voiced == null) voiced = await transcribeByVoice(key, buffer, mime, ext).catch((err) => {
       console.warn('[transcribe] by voice failed, falling back to Whisper:', err?.message || err);
       return null;
     });
     if (voiced != null) {
       if (!voiced.trim()) return '';
       // the model doesn't say the language: speech that is mostly not Hebrew is translated as before
-      const letters = voiced.replace(/\[קול [^\]]+\]/g, '').match(/\p{L}/gu) || [];
+      const letters = voiced.replace(/\[קול[^\]]*\]/g, '').match(/\p{L}/gu) || [];
       const hebrew = letters.filter((c) => /[\u0590-\u05FF]/.test(c)).length;
       return letters.length && hebrew / letters.length < 0.3 ? await translateToHebrew(tenantId, voiced, 'לא עברית') : voiced;
     }
@@ -113,12 +120,18 @@ export async function transcribe(tenantId, buffer, mime = 'audio/webm', opts = {
 // "[קול <speaker>-<tag>] text". The model's speaker letters start over in every request, so each piece gets
 // its own random tag: the same tag = the same voice; the same person in another piece has another tag
 // (formatTranscriptPart then names the voices from what is said — who is addressed by name, who answers).
-export async function transcribeByVoice(key, buffer, mime, ext) {
+export async function transcribeByVoice(key, buffer, mime, ext, speakers = []) {
   const form = new FormData();
   form.append('file', new Blob([buffer], { type: mime }), `recording.${ext}`);
   form.append('model', DIARIZE_MODEL);
   form.append('response_format', 'diarized_json');
   form.append('chunking_strategy', 'auto');
+  // known voices: the model labels their speech with these names (a sample = 2–10 s of that person)
+  for (const sp of speakers) {
+    form.append('known_speaker_names[]', sp.name);
+    form.append('known_speaker_references[]', sp.dataUrl);
+  }
+  const known = new Set(speakers.map((sp) => sp.name));
   const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}` },
@@ -134,12 +147,13 @@ export async function transcribeByVoice(key, buffer, mime, ext) {
   for (const seg of segs) {
     const text = String(seg.text || '').trim();
     if (!text) continue;
-    const who = String(seg.speaker ?? '?').trim().slice(0, 12) || '?';
+    const who = String(seg.speaker ?? '?').trim().slice(0, 60) || '?';
     const last = turns[turns.length - 1];
     if (last && last.who === who) last.text += ` ${text}`;
     else turns.push({ who, text });
   }
-  return turns.map((t) => `[קול ${t.who}-${tag}] ${collapseRepeats(t.text)}`).join('\n');
+  // a known voice: "[קול: <name>]" — the same in every piece and every meeting; others "[קול A-tag]"
+  return turns.map((t) => `${known.has(t.who) ? `[קול: ${t.who}]` : `[קול ${t.who}-${tag}]`} ${collapseRepeats(t.text)}`).join('\n');
 }
 
 // Speech in another language (Haim, 2026-12-04: "if it's in another language, translate to Hebrew"):
@@ -228,7 +242,7 @@ export async function analyze(tenantId, transcript, { kind, userNames = [], toda
     'אל תמציא: אם האחראי או התאריך לא נאמרו במפורש, החזר null.',
     userNames.length ? `שמות המשתמשים במערכת: ${userNames.join(', ')}. ב-assignee_names החזר את השמות כפי שהם ברשימה, לכל מי שהוזכר כאחראי על המשימה (יכולים להיות כמה: "לחיים ולמשה" = שני שמות). שם פרטי בלבד ("משה") — החזר את השם המלא מהרשימה.` : '',
     hint ? `הקשר מהמשתמש: ${hint}` : '',
-    /\[קול [^\]]+\]/.test(transcript) ? 'תוויות כמו "[קול A-x7k]" מסמנות דובר שהופרד לפי הקול (אותה תווית = אותו אדם בתוך אותו חלק). השתמש בהן כדי להבין מי אמר מה ומי לקח על עצמו משימה (לפי מי שפנו אליו בשם או שהציג את עצמו), אבל לעולם אל תכתוב את התוויות עצמן בסיכום או במשימות.' : '',
+    /\[קול[^\]]*\]/.test(transcript) ? 'תוויות כמו "[קול A-x7k]" מסמנות דובר שהופרד לפי הקול (אותה תווית = אותו אדם בתוך אותו חלק), ותווית עם שם כמו "[קול: חיים בר]" היא אדם שזוהה לפי דגימת הקול שלו. השתמש בהן כדי להבין מי אמר מה ומי לקח על עצמו משימה (לפי מי שפנו אליו בשם או שהציג את עצמו), אבל לעולם אל תכתוב את התוויות עצמן בסיכום או במשימות.' : '',
     multiFile > 1
       ? `התמלול מורכב מ-${multiFile} קבצי הקלטה שהועלו יחד, כל אחד תחת כותרת "=== קובץ ... ===". הקבצים לא בהכרח לפי סדר הזמן או סדר הדיון, וייתכן שהסיכום, ההחלטות או המשימות נאמרו בקובץ הראשון (או בכל קובץ אחר). קרא את כולם כמכלול אחד, אל תניח סדר ביניהם, אחד כפילויות, והסק את התמונה השלמה לפי התוכן.`
       : '',
@@ -356,7 +370,7 @@ export async function formatTranscriptPart(tenantId, text, { participants = [], 
   if (!key) throw new MissingKeyError('חסר מפתח ANTHROPIC_API_KEY בפורטל (מזהים וחיבורים) לסידור התמלול');
   const system = [
     'קיבלת קטע מתמלול של ישיבה (תמלול אוטומטי). סדר אותו לקריאה נוחה וזהה מי מדבר.',
-    'אם בתמלול יש תוויות כמו "[קול A-x7k]": הן הופרדו לפי הקול עצמו. אותה תווית = אותו אדם (אותו קול) לכל אורך הקטע, ותווית שונה = אדם אחר. התוויות מתחילות מחדש בכל חלק של ההקלטה (הסיומת אחרי המקף שונה), כך שאותו אדם יכול להופיע בחלקים שונים בתוויות שונות — שייך אותן לפי התוכן. אל תכתוב את התוויות עצמן בתוצאה, רק שמות.',
+    'אם בתמלול יש תוויות כמו "[קול A-x7k]": הן הופרדו לפי הקול עצמו. אותה תווית = אותו אדם (אותו קול) לכל אורך הקטע, ותווית שונה = אדם אחר. התוויות מתחילות מחדש בכל חלק של ההקלטה (הסיומת אחרי המקף שונה), כך שאותו אדם יכול להופיע בחלקים שונים בתוויות שונות — שייך אותן לפי התוכן. אל תכתוב את התוויות עצמן בתוצאה, רק שמות. תווית עם שם, כמו "[קול: חיים בר]", היא אדם שזוהה בוודאות לפי דגימת הקול שלו — כתוב את השם הזה בדיוק, ואל תשנה אותו גם אם נדמה לך אחרת מהתוכן.',
     'כללים:',
     '1. החזר שורות בלבד, כל שורה בפורמט: שם הדובר || הטקסט שאמר. (שני קווים אנכיים עם רווחים משני הצדדים).',
     '2. חלק לפסקאות הגיוניות: כל החלפת דובר היא שורה חדשה, ודובר שמדבר הרבה מתחלק לכמה שורות לפי נושאים (3 עד 5 משפטים בשורה).',

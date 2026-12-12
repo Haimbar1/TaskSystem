@@ -1,5 +1,6 @@
 import { pool } from '../db.js';
 import { transcribe, analyze, matchUser } from './aiClient.js';
+import { speakersForMeeting } from './voiceSamples.js';
 import { getTranscript, readAudio, saveTranscript, finishUpload, getMeeting, replaceParticipants, replaceItems } from './meetings.js';
 
 export class HttpError extends Error {
@@ -16,12 +17,20 @@ export class HttpError extends Error {
 // fileGroups: several files uploaded together — how many pieces each has, so each is read as its own file.
 export async function analyzeUploads({ tenantId, creatorId, ids, fileGroups, mime, kind, title, hint, participants = [], noTasks }) {
   const parts = [];
+  // the participants' voice samples, so their speech is named by their voice (read once, only if needed)
+  let speakers = null;
   for (const id of ids) {
     let t = await getTranscript(tenantId, id);
     if (!t) {
       const audio = await readAudio(tenantId, id);
       if (!audio) throw new HttpError(400, 'ההקלטה לא הועלתה');
-      t = (await transcribe(tenantId, audio, mime, { diarize: kind === 'meeting' })) || ' ';
+      if (kind === 'meeting' && speakers === null) {
+        speakers = await speakersForMeeting(tenantId, participants.map((p) => p.user_id)).catch((err) => {
+          console.warn('[voices] could not read the voice samples:', err?.message || err);
+          return [];
+        });
+      }
+      t = (await transcribe(tenantId, audio, mime, { diarize: kind === 'meeting', speakers: speakers || [] })) || ' ';
       await saveTranscript(tenantId, id, t);
     }
     parts.push(t.trim());

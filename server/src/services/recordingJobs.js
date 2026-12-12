@@ -122,6 +122,18 @@ export async function requeueRecordingJob(tenantId, id) {
   return rowCount > 0;
 }
 
+// "✕" / "הסר את כולם" on failed jobs (Haim, 2026-12-12): hidden from the meetings page for good. The audio
+// and transcripts are left to expire as usual. id null = every failed job of the business.
+export async function dismissRecordingJobs(tenantId, id = null) {
+  await ensure();
+  const { rowCount } = await pool.query(
+    `UPDATE recording_jobs SET state = 'dismissed', updated_at = now()
+      WHERE tenant_id = $1 AND state = 'error' AND ($2::uuid IS NULL OR id = $2::uuid)`,
+    [tenantId, id]
+  );
+  return rowCount;
+}
+
 // Best effort right after the enqueue (the browser's own /run call and the cron are what count on Vercel).
 export function runJobSoon(id) {
   setImmediate(() => processRecordingJob(id).catch((e) => console.error('runJobSoon failed:', e)));

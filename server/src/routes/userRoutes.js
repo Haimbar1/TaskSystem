@@ -4,6 +4,7 @@ import { EMBED_USER_EMAIL, getEmbedToken, ensureOptionalUserEmail, isEmbedUser }
 import { recordAction } from '../services/auditLog.js';
 import { syncPortalMembers } from '../portalProvision.js';
 import { isValidWhatsAppNumber } from '../services/whatsapp.js';
+import { listVoices, saveVoice, deleteVoice, getVoiceAudio } from '../services/voiceSamples.js';
 
 const router = Router();
 
@@ -29,6 +30,34 @@ router.get('/', async (req, res) => {
     [req.tenantId, EMBED_USER_EMAIL]
   );
   res.json(rows);
+});
+
+// Voice samples for recognizing speakers in meetings (services/voiceSamples.js). A person records their own;
+// an admin (or the embed login / a super admin) may record anyone's — e.g. everyone in the room once.
+const mayEditVoice = (req, id) =>
+  req.user.is_super_admin || req.user.role === 'admin' || isEmbedUser(req.user) || id === req.user.id || id === req.get('x-acting-user');
+router.get('/voices', async (req, res) => {
+  res.json(await listVoices(req.tenantId));
+});
+router.get('/:id/voice', async (req, res) => {
+  if (!mayEditVoice(req, req.params.id)) return res.status(403).json({ error: 'אין הרשאה' });
+  const v = await getVoiceAudio(req.tenantId, req.params.id);
+  if (!v) return res.status(404).json({ error: 'אין דגימה' });
+  res.type(v.mime).send(v.buffer);
+});
+router.put('/:id/voice', async (req, res) => {
+  if (!mayEditVoice(req, req.params.id)) return res.status(403).json({ error: 'אפשר להקליט רק את הקול שלך (או מנהל/ת)' });
+  const audio = Buffer.from(String(req.body?.audio || ''), 'base64');
+  const mime = String(req.body?.mime || 'audio/wav');
+  if (audio.length < 20000 || audio.length > 2_000_000 || !/^audio\//.test(mime)) return res.status(400).json({ error: 'הדגימה קצרה או ארוכה מדי — הקליטו 5 עד 10 שניות' });
+  if (!(await saveVoice(req.tenantId, req.params.id, audio, mime))) return res.status(404).json({ error: 'Not found' });
+  await recordAction(req, { action: 'voice_sample_saved', details: req.params.id });
+  res.json({ ok: true });
+});
+router.delete('/:id/voice', async (req, res) => {
+  if (!mayEditVoice(req, req.params.id)) return res.status(403).json({ error: 'אין הרשאה' });
+  await deleteVoice(req.tenantId, req.params.id);
+  res.json({ ok: true });
 });
 
 // Creates a user row (see requireEmbedUserAdmin for who may). These people don't log in, so

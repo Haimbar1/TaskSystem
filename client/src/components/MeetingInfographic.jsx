@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { jpegToPdf } from '../lib/jpegPdf.js';
 
 // The meeting as one picture (Haim, 2026-12-06): the problem, the conclusions and the tasks. The problem and the
 // conclusions come from the summary's AI (meetings.infographic); the tasks are drawn from the screen's own list,
@@ -77,8 +78,8 @@ export function InfographicCard({ meeting, users, infographic, cardRef }) {
   );
 }
 
-// the card drawn into a PNG: its HTML inside an SVG <foreignObject> (the browser renders it, no library needed)
-async function cardToPng(node) {
+// the card drawn onto a canvas: its HTML inside an SVG <foreignObject> (the browser renders it, no library needed)
+async function cardToCanvas(node) {
   const w = node.offsetWidth;
   const h = node.offsetHeight;
   const xml = new XMLSerializer().serializeToString(node);
@@ -92,32 +93,95 @@ async function cardToPng(node) {
   canvas.height = h * scale;
   const ctx = canvas.getContext('2d');
   ctx.scale(scale, scale);
+  ctx.fillStyle = '#f8fafc'; // JPEG has no transparency
+  ctx.fillRect(0, 0, w, h);
   ctx.drawImage(img, 0, 0);
-  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('לא הצלחתי ליצור תמונה'))), 'image/png'));
+  return canvas;
+}
+const toBlob = (canvas, type, q) =>
+  new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('לא הצלחתי ליצור את הקובץ'))), type, q));
+async function cardToPdf(node) {
+  const canvas = await cardToCanvas(node);
+  const jpeg = new Uint8Array(await (await toBlob(canvas, 'image/jpeg', 0.9)).arrayBuffer());
+  return jpegToPdf(jpeg, canvas.width, canvas.height);
+}
+function saveFile(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+// The card is drawn 800px wide (that is the picture / PDF); on a narrow screen it is shown scaled down to fit
+// (Haim, 2026-12-12: "the infographic comes out too big" — on a phone it was cut and scrolled sideways).
+function FitWidth({ children }) {
+  const outer = useRef(null);
+  const inner = useRef(null);
+  const [box, setBox] = useState({ scale: 1, height: 'auto' });
+  useEffect(() => {
+    const measure = () => {
+      if (!outer.current || !inner.current) return;
+      const scale = Math.min(1, outer.current.clientWidth / 800);
+      setBox({ scale, height: inner.current.offsetHeight * scale });
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(outer.current);
+    ro.observe(inner.current);
+    return () => ro.disconnect();
+  }, []);
+  return (
+    <div ref={outer} style={{ width: '100%', height: box.height, overflow: 'hidden' }}>
+      <div ref={inner} style={{ width: 800, transform: `scale(${box.scale})`, transformOrigin: 'top right' }}>
+        {children}
+      </div>
+    </div>
+  );
 }
 
 export default function MeetingInfographic({ meeting, users, infographic, onRegenerate, busy }) {
   const ref = useRef(null);
   const [err, setErr] = useState('');
+  const base = `${(meeting.title || 'ישיבה').replace(/[\\/:*?"<>|]/g, ' ').trim()} - אינפוגרפיקה`;
   const download = async () => {
     setErr('');
     try {
-      const blob = await cardToPng(ref.current);
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = `${(meeting.title || 'ישיבה').replace(/[\\/:*?"<>|]/g, ' ').trim()} - אינפוגרפיקה.png`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      saveFile(await toBlob(await cardToCanvas(ref.current), 'image/png'), `${base}.png`);
     } catch (e) {
       setErr(e.message || 'ההורדה נכשלה');
+    }
+  };
+  // "שתף כ-PDF": the phone's share menu (WhatsApp, mail…) with the PDF; where sharing files isn't possible
+  // (most computers) the PDF is downloaded instead, to attach in WhatsApp Web
+  const [sharing, setSharing] = useState(false);
+  const sharePdf = async () => {
+    setErr('');
+    setSharing(true);
+    try {
+      const file = new File([await cardToPdf(ref.current)], `${base}.pdf`, { type: 'application/pdf' });
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file], title: meeting.title || 'סיכום ישיבה' }).catch((e) => {
+          if (e?.name !== 'AbortError') throw e;
+        });
+      } else saveFile(file, file.name);
+    } catch (e) {
+      setErr(e.message || 'יצירת ה-PDF נכשלה');
+    } finally {
+      setSharing(false);
     }
   };
   return (
     <div className="text-sm">
       <div className="flex items-center gap-2 mb-2 flex-wrap">
         <span className="text-gray-700">אינפוגרפיקה</span>
+        {infographic && (
+          <button type="button" disabled={sharing} onClick={sharePdf} className="px-3 py-1 rounded-lg border border-green-600 bg-green-600 text-white disabled:opacity-50">
+            {sharing ? '⏳ מכין PDF…' : '📤 שתף כ-PDF (וואטסאפ)'}
+          </button>
+        )}
         {infographic && <button type="button" onClick={download} className="px-3 py-1 rounded-lg border bg-white text-teal-700">⬇ הורד כתמונה</button>}
         <button type="button" disabled={busy} onClick={onRegenerate} className="px-3 py-1 rounded-lg border bg-white disabled:opacity-40">
           {infographic ? '🔄 צור מחדש מהסיכום' : '✨ צור אינפוגרפיקה מהסיכום'}
@@ -125,8 +189,10 @@ export default function MeetingInfographic({ meeting, users, infographic, onRege
         {err && <span className="text-red-700">{err}</span>}
       </div>
       {infographic ? (
-        <div className="overflow-x-auto border rounded-xl bg-slate-50 p-2">
-          <InfographicCard meeting={meeting} users={users} infographic={infographic} cardRef={ref} />
+        <div className="border rounded-xl bg-slate-50 p-2">
+          <FitWidth>
+            <InfographicCard meeting={meeting} users={users} infographic={infographic} cardRef={ref} />
+          </FitWidth>
         </div>
       ) : (
         <p className="text-xs text-gray-500">אין עדיין אינפוגרפיקה לפגישה הזו.</p>

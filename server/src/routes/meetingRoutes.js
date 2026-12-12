@@ -114,7 +114,24 @@ router.post('/:id/format-transcript', async (req, res) => {
     if (!parts.length) return res.status(422).json({ error: 'אין תמלול לסדר' });
     if (part < 0 || part >= parts.length) return res.json({ done: true, total: parts.length });
     const known = part === 0 ? [] : [...new Set((m.transcript_formatted.match(/^[^\n|]{1,30}(?= \|\| )/gm) || []).map((x) => x.trim()))];
-    const out = await formatTranscriptPart(req.tenantId, parts[part], { participants: m.participants.map((p) => p.name).filter(Boolean), knownSpeakers: known });
+    const raw = await formatTranscriptPart(req.tenantId, parts[part], { participants: m.participants.map((p) => p.name).filter(Boolean), knownSpeakers: known });
+    // "@@ משתתף א = חיים": a speaker of the earlier pieces was recognized in this one — renamed everywhere
+    const renames = [];
+    const out = raw
+      .split('\n')
+      .filter((line) => {
+        const r = line.match(/^\s*@@\s*(.{1,30}?)\s*=\s*(.{1,40}?)\s*$/);
+        if (!r) return true;
+        if (known.includes(r[1]) && r[2] && !r[2].includes('||')) renames.push([r[1], r[2]]);
+        return false;
+      })
+      .join('\n')
+      .trim();
+    if (part > 0 && renames.length) {
+      let before = m.transcript_formatted;
+      for (const [from, to] of renames) before = before.split('\n').map((l) => (l.startsWith(`${from} || `) ? `${to}${l.slice(from.length)}` : l)).join('\n');
+      if (before !== m.transcript_formatted) await saveFormattedPart(req.tenantId, m.id, 0, before);
+    }
     await saveFormattedPart(req.tenantId, m.id, part, out);
     res.json({ done: part === parts.length - 1, part, total: parts.length });
   } catch (err) {

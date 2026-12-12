@@ -5,6 +5,9 @@ import { getVaultSecret, explainMissingSecret } from '../tenantSecrets.js';
 // ANTHROPIC_API_KEY (summary + action items).
 
 const TRANSCRIBE_MODEL = process.env.TRANSCRIBE_MODEL || 'whisper-1';
+// Meetings: a model that also tells the voices apart (Haim, 2026-12-12 — "work out who is speaking"). Any
+// failure of it (model not available on the key, a format it refuses, a time-out) falls back to Whisper.
+const DIARIZE_MODEL = process.env.DIARIZE_MODEL || 'gpt-4o-transcribe-diarize';
 const SUMMARY_MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5';
 
 export class MissingKeyError extends Error {}
@@ -53,6 +56,19 @@ export async function transcribe(tenantId, buffer, mime = 'audio/webm', opts = {
     throw new MissingKeyError('בשדה OPENAI_API_KEY בפורטל (מזהים וחיבורים) הוכנס מפתח של Anthropic (מתחיל ב-sk-ant). לתמלול צריך מפתח של OpenAI (מתחיל ב-sk-), מ-platform.openai.com/api-keys');
   }
   const ext = /mp4|m4a|aac/.test(mime) ? 'm4a' : /mpeg|mp3/.test(mime) ? 'mp3' : /ogg/.test(mime) ? 'ogg' : /wav/.test(mime) ? 'wav' : 'webm';
+  if (opts.diarize && DIARIZE_MODEL) {
+    const voiced = await transcribeByVoice(key, buffer, mime, ext).catch((err) => {
+      console.warn('[transcribe] by voice failed, falling back to Whisper:', err?.message || err);
+      return null;
+    });
+    if (voiced != null) {
+      if (!voiced.trim()) return '';
+      // the model doesn't say the language: speech that is mostly not Hebrew is translated as before
+      const letters = voiced.replace(/\[קול [^\]]+\]/g, '').match(/\p{L}/gu) || [];
+      const hebrew = letters.filter((c) => /[\u0590-\u05FF]/.test(c)).length;
+      return letters.length && hebrew / letters.length < 0.3 ? await translateToHebrew(tenantId, voiced, 'לא עברית') : voiced;
+    }
+  }
   // OpenAI answers 5xx / 429 now and then (a 504 on a long recording): another try usually goes through.
   // The whole thing stays under the function's 300s, so each try gets what is left (at most 150s).
   const deadline = Date.now() + 270000;
@@ -91,6 +107,39 @@ export async function transcribe(tenantId, buffer, mime = 'audio/webm', opts = {
   const lang = String(data.language || '').toLowerCase();
   if (opts.language || !text || !lang || lang === 'hebrew' || lang === 'he') return text;
   return await translateToHebrew(tenantId, text, lang);
+}
+
+// Transcribes a meeting piece with the speakers told apart by their voices: every turn is one line
+// "[קול <speaker>-<tag>] text". The model's speaker letters start over in every request, so each piece gets
+// its own random tag: the same tag = the same voice; the same person in another piece has another tag
+// (formatTranscriptPart then names the voices from what is said — who is addressed by name, who answers).
+export async function transcribeByVoice(key, buffer, mime, ext) {
+  const form = new FormData();
+  form.append('file', new Blob([buffer], { type: mime }), `recording.${ext}`);
+  form.append('model', DIARIZE_MODEL);
+  form.append('response_format', 'diarized_json');
+  form.append('chunking_strategy', 'auto');
+  const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}` },
+    body: form,
+    signal: AbortSignal.timeout(150000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
+  const segs = Array.isArray(data.segments) ? data.segments : [];
+  if (!segs.length) return collapseRepeats(String(data.text || '')).trim();
+  const tag = Math.random().toString(36).slice(2, 5);
+  const turns = [];
+  for (const seg of segs) {
+    const text = String(seg.text || '').trim();
+    if (!text) continue;
+    const who = String(seg.speaker ?? '?').trim().slice(0, 12) || '?';
+    const last = turns[turns.length - 1];
+    if (last && last.who === who) last.text += ` ${text}`;
+    else turns.push({ who, text });
+  }
+  return turns.map((t) => `[קול ${t.who}-${tag}] ${collapseRepeats(t.text)}`).join('\n');
 }
 
 // Speech in another language (Haim, 2026-12-04: "if it's in another language, translate to Hebrew"):
@@ -179,6 +228,7 @@ export async function analyze(tenantId, transcript, { kind, userNames = [], toda
     'אל תמציא: אם האחראי או התאריך לא נאמרו במפורש, החזר null.',
     userNames.length ? `שמות המשתמשים במערכת: ${userNames.join(', ')}. ב-assignee_names החזר את השמות כפי שהם ברשימה, לכל מי שהוזכר כאחראי על המשימה (יכולים להיות כמה: "לחיים ולמשה" = שני שמות). שם פרטי בלבד ("משה") — החזר את השם המלא מהרשימה.` : '',
     hint ? `הקשר מהמשתמש: ${hint}` : '',
+    /\[קול [^\]]+\]/.test(transcript) ? 'תוויות כמו "[קול A-x7k]" מסמנות דובר שהופרד לפי הקול (אותה תווית = אותו אדם בתוך אותו חלק). השתמש בהן כדי להבין מי אמר מה ומי לקח על עצמו משימה (לפי מי שפנו אליו בשם או שהציג את עצמו), אבל לעולם אל תכתוב את התוויות עצמן בסיכום או במשימות.' : '',
     multiFile > 1
       ? `התמלול מורכב מ-${multiFile} קבצי הקלטה שהועלו יחד, כל אחד תחת כותרת "=== קובץ ... ===". הקבצים לא בהכרח לפי סדר הזמן או סדר הדיון, וייתכן שהסיכום, ההחלטות או המשימות נאמרו בקובץ הראשון (או בכל קובץ אחר). קרא את כולם כמכלול אחד, אל תניח סדר ביניהם, אחד כפילויות, והסק את התמונה השלמה לפי התוכן.`
       : '',
@@ -299,15 +349,17 @@ export async function formatTranscriptPart(tenantId, text, { participants = [], 
   const key = await getVaultSecret(tenantId, 'ANTHROPIC_API_KEY', { accept: (k) => k.startsWith('sk-ant-') });
   if (!key) throw new MissingKeyError('חסר מפתח ANTHROPIC_API_KEY בפורטל (מזהים וחיבורים) לסידור התמלול');
   const system = [
-    'קיבלת קטע מתמלול של ישיבה (תמלול אוטומטי, בלי חלוקה לדוברים). סדר אותו לקריאה נוחה.',
+    'קיבלת קטע מתמלול של ישיבה (תמלול אוטומטי). סדר אותו לקריאה נוחה וזהה מי מדבר.',
+    'אם בתמלול יש תוויות כמו "[קול A-x7k]": הן הופרדו לפי הקול עצמו. אותה תווית = אותו אדם (אותו קול) לכל אורך הקטע, ותווית שונה = אדם אחר. התוויות מתחילות מחדש בכל חלק של ההקלטה (הסיומת אחרי המקף שונה), כך שאותו אדם יכול להופיע בחלקים שונים בתוויות שונות — שייך אותן לפי התוכן. אל תכתוב את התוויות עצמן בתוצאה, רק שמות.',
     'כללים:',
     '1. החזר שורות בלבד, כל שורה בפורמט: שם הדובר || הטקסט שאמר. (שני קווים אנכיים עם רווחים משני הצדדים).',
     '2. חלק לפסקאות הגיוניות: כל החלפת דובר היא שורה חדשה, ודובר שמדבר הרבה מתחלק לכמה שורות לפי נושאים (3 עד 5 משפטים בשורה).',
     '3. אל תשנה, אל תקצר, אל תוסיף ואל תתרגם מילים. רק פיסוק, ירידות שורה ושם הדובר. תקן רק סימני פיסוק ורווחים.',
-    '4. זהה דוברים לפי התוכן: מי שפונה בשם למישהו, מי שעונה לשאלה, מי שמציג את עצמו, החלפת סגנון. אם ברור מהטקסט מי מדבר, כתוב את שמו האמיתי' + (participants.length ? ` (המשתתפים הידועים: ${participants.join(', ')})` : '') + '. אם לא ברור, כתוב "משתתף א", "משתתף ב", "משתתף ג" וכן הלאה, ואותה תווית לאותו אדם לאורך כל התמלול.',
+    '4. זהה דוברים לפי התוכן. הכלל החשוב: כשמישהו פונה למישהו בשם ("חיים, מה אתה אומר?", "תודה דנה") — מי שעונה מיד אחריו הוא בעל השם הזה; ומרגע שזיהית אדם, הקול שלו (אותה תווית קול) הוא אותו אדם בכל מקום אחר בקטע, גם בלי שפונים אליו. זהה גם לפי: מי שמציג את עצמו, מי שמדבר על עצמו בשמו, מי שעונה לשאלה שהופנתה אליו. שים לב: מי שאומר את השם הוא לא בעל השם — הוא פונה אליו. אם ברור מי מדבר, כתוב את שמו האמיתי' + (participants.length ? ` (המשתתפים הידועים: ${participants.join(', ')})` : '') + '. אם לא ברור, כתוב "משתתף א", "משתתף ב", "משתתף ג" וכן הלאה, ואותה תווית לאותו אדם לאורך כל התמלול.',
     knownSpeakers.length ? `דוברים שכבר זוהו בקטעים הקודמים (השתמש באותן תוויות לאותם אנשים, והוסף חדשות רק למי שחדש): ${knownSpeakers.join(', ')}.` : '',
     '5. אם אי אפשר לדעת שיש כמה דוברים, כתוב הכל כ"משתתף א". אל תנחש שמות. שורת כותרת שמתחילה ב-"===" או "[תורגם" השאר כמו שהיא בשורה נפרדת בלי "||".',
-    '6. החזר את התוצאה בלבד, בלי הסברים והקדמות.',
+    '6. אם בקטע הזה התברר מי הוא דובר שבקטעים הקודמים נקרא "משתתף א" / "משתתף ב" וכו׳ (למשל פנו אליו בשם וזה אותו קול), הוסף בסוף שורה לכל אחד: @@ משתתף א = השם. אחרת אל תוסיף שורות כאלה.',
+    '7. החזר את התוצאה בלבד, בלי הסברים והקדמות.',
   ].filter(Boolean).join('\n');
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',

@@ -21,7 +21,7 @@ export async function analyzeUploads({ tenantId, creatorId, ids, fileGroups, mim
     if (!t) {
       const audio = await readAudio(tenantId, id);
       if (!audio) throw new HttpError(400, 'ההקלטה לא הועלתה');
-      t = (await transcribe(tenantId, audio, mime)) || ' ';
+      t = (await transcribe(tenantId, audio, mime, { diarize: kind === 'meeting' })) || ' ';
       await saveTranscript(tenantId, id, t);
     }
     parts.push(t.trim());

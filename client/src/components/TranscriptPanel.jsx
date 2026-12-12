@@ -150,7 +150,7 @@ export default function TranscriptPanel({ meeting, initialQuery = '', onFormatte
       )}
       {speakers.length > 1 && (
         <div className="px-3 py-2 text-xs text-gray-500 border-b">
-          הדוברים מזוהים לפי תוכן השיחה (ההקלטה עצמה לא מבדילה בין קולות), ולכן ייתכנו טעויות.
+          הדוברים מופרדים לפי הקול, והשמות נקבעים לפי השיחה (למשל: מי שעונה כשפונים אליו בשם). ייתכנו טעויות. בפגישות שהוקלטו לפני 12.12.2026 הזיהוי הוא לפי התוכן בלבד.
         </div>
       )}
 

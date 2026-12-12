@@ -78,15 +78,34 @@ export function InfographicCard({ meeting, users, infographic, cardRef }) {
   );
 }
 
+// Chrome on Android refuses img.decode() for an SVG with HTML inside ("The source image cannot be decoded",
+// Haim 2026-12-12), though the same picture loads and draws fine: so wait for onload instead, the image kept in
+// the page (off screen) while it loads. A data: address, not a Blob one — a Blob SVG with HTML inside taints the
+// canvas and the file can't be made.
+async function loadSvgImage(svg, w, h) {
+  const img = new Image(w, h);
+  img.style.cssText = 'position:fixed;left:-99999px;top:0;opacity:0;pointer-events:none';
+  document.body.appendChild(img);
+  try {
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = () => reject(new Error('הדפדפן לא הצליח לצייר את האינפוגרפיקה לקובץ. נסו שוב, או צלמו מסך שלה.'));
+      img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    });
+    await new Promise((r) => setTimeout(r, 50)); // let the fonts inside settle before drawing
+    return img;
+  } finally {
+    img.remove();
+  }
+}
+
 // the card drawn onto a canvas: its HTML inside an SVG <foreignObject> (the browser renders it, no library needed)
 async function cardToCanvas(node) {
   const w = node.offsetWidth;
   const h = node.offsetHeight;
   const xml = new XMLSerializer().serializeToString(node);
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><foreignObject width="100%" height="100%">${xml.replace('<div ', '<div xmlns="http://www.w3.org/1999/xhtml" ')}</foreignObject></svg>`;
-  const img = new Image();
-  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-  await img.decode();
+  const img = await loadSvgImage(svg, w, h);
   const scale = 2;
   const canvas = document.createElement('canvas');
   canvas.width = w * scale;
@@ -105,6 +124,8 @@ async function cardToPdf(node) {
   const jpeg = new Uint8Array(await (await toBlob(canvas, 'image/jpeg', 0.9)).arrayBuffer());
   return jpegToPdf(jpeg, canvas.width, canvas.height);
 }
+// a browser error in English means nothing to the people using this: say it in Hebrew
+const hebrewError = (e, fallback) => (/[\u0590-\u05FF]/.test(e?.message || '') ? e.message : `${fallback} — נסו שוב, או צלמו מסך של האינפוגרפיקה.`);
 function saveFile(blob, name) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -151,7 +172,7 @@ export default function MeetingInfographic({ meeting, users, infographic, onRege
     try {
       saveFile(await toBlob(await cardToCanvas(ref.current), 'image/png'), `${base}.png`);
     } catch (e) {
-      setErr(e.message || 'ההורדה נכשלה');
+      setErr(hebrewError(e, 'ההורדה נכשלה'));
     }
   };
   // "שתף כ-PDF": the phone's share menu (WhatsApp, mail…) with the PDF; where sharing files isn't possible
@@ -168,7 +189,7 @@ export default function MeetingInfographic({ meeting, users, infographic, onRege
         });
       } else saveFile(file, file.name);
     } catch (e) {
-      setErr(e.message || 'יצירת ה-PDF נכשלה');
+      setErr(hebrewError(e, 'יצירת ה-PDF נכשלה'));
     } finally {
       setSharing(false);
     }
@@ -176,18 +197,23 @@ export default function MeetingInfographic({ meeting, users, infographic, onRege
   return (
     <div className="text-sm">
       <div className="flex items-center gap-2 mb-2 flex-wrap">
-        <span className="text-gray-700">אינפוגרפיקה</span>
+        <span className="text-gray-700 font-medium">אינפוגרפיקה — הסיכום בתמונה אחת</span>
         {infographic && (
           <button type="button" disabled={sharing} onClick={sharePdf} className="px-3 py-1 rounded-lg border border-green-600 bg-green-600 text-white disabled:opacity-50">
-            {sharing ? '⏳ מכין PDF…' : '📤 שתף כ-PDF (וואטסאפ)'}
+            {sharing ? '⏳ מכין קובץ PDF…' : '📤 שלח את האינפוגרפיקה כ-PDF (וואטסאפ)'}
           </button>
         )}
         {infographic && <button type="button" onClick={download} className="px-3 py-1 rounded-lg border bg-white text-teal-700">⬇ הורד כתמונה</button>}
         <button type="button" disabled={busy} onClick={onRegenerate} className="px-3 py-1 rounded-lg border bg-white disabled:opacity-40">
           {infographic ? '🔄 צור מחדש מהסיכום' : '✨ צור אינפוגרפיקה מהסיכום'}
         </button>
-        {err && <span className="text-red-700">{err}</span>}
       </div>
+      {infographic && (
+        <p className="text-xs text-gray-500 mb-2">
+          "שלח כ-PDF" הופך את האינפוגרפיקה שלמטה לקובץ PDF ופותח את תפריט השיתוף של הטלפון — בוחרים וואטסאפ ואת מי לשלוח אליו. במחשב הקובץ יורד, ומצרפים אותו בוואטסאפ ווב.
+        </p>
+      )}
+      {err && <p className="text-red-700 mb-2">{err}</p>}
       {infographic ? (
         <div className="border rounded-xl bg-slate-50 p-2">
           <FitWidth>

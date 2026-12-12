@@ -157,7 +157,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
   function noteGap() {
     if (lostAt.current) {
       const secs = Math.round((Date.now() - lostAt.current) / 1000);
-      if (secs >= 3) setGapNote(`ההקלטה נקטעה כ-${secs >= 60 ? `${Math.round(secs / 60)} דקות` : `${secs} שניות`} (המסך כבה או שאפליקציה אחרת תפסה את המיקרופון). ההקלטה חודשה והקטע החסר לא נשמר.`);
+      if (secs >= 3) setGapNote(`ההקלטה נקטעה כ-${secs >= 60 ? `${Math.round(secs / 60)} דקות` : `${secs} שניות`} (עברתם לאפליקציה אחרת או שמשהו אחר תפס את המיקרופון, למשל שיחת טלפון). ההקלטה חודשה והקטע החסר לא נשמר.`);
     }
     lostAt.current = 0;
     setInterrupted(false);
@@ -492,13 +492,13 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
               {recState === 'recording' && !interrupted && <div className="text-red-600 text-sm animate-pulse">● מקליט</div>}
               {recState !== 'idle' && interrupted && (
                 <div className="text-sm text-red-800 bg-red-50 border border-red-300 rounded p-3 space-y-2">
-                  <div className="font-medium">⚠️ ההקלטה נקטעה — הטלפון עצר את המיקרופון (המסך כבה או אפליקציה אחרת פתוחה)</div>
+                  <div className="font-medium">⚠️ ההקלטה נקטעה — הטלפון עצר את המיקרופון (אפליקציה אחרת פתוחה או שיחת טלפון)</div>
                   <button onClick={reconnect} className="px-4 py-1.5 rounded bg-red-600 hover:bg-red-500 text-white">חדש את ההקלטה</button>
                 </div>
               )}
               {gapNote && !interrupted && <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded p-2">{gapNote}</div>}
               {recState === 'recording' && !interrupted && (
-                <p className="text-xs text-gray-500">המסך יישאר דלוק בזמן ההקלטה. אל תנעלו את הטלפון ואל תעברו לאפליקציה אחרת — הדפדפן עוצר את המיקרופון כשהמסך כבה.</p>
+                <p className="text-xs text-gray-500">אפשר לנעול את המסך — ההקלטה ממשיכה. רק אל תעברו לאפליקציה אחרת או ללשונית אחרת, ואל תענו לשיחת טלפון באמצע — אז הטלפון עוצר את המיקרופון.</p>
               )}
               {recState === 'paused' && <div className="text-amber-600 text-sm">מושהה</div>}
               <div className="flex justify-center gap-2">

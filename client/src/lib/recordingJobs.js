@@ -33,8 +33,10 @@ export function dismissRecordingJob(key) {
 }
 
 // Server jobs this page is watching right now (MeetingJobsWatcher leaves those to the toast below).
+// Also the ones it already reported (done / failed), so the two notices don't both show (Haim, 2026-12-12).
 const watching = new Set();
-export const isWatchingServerJob = (id) => watching.has(id);
+const reported = new Set();
+export const isWatchingServerJob = (id) => watching.has(id) || reported.has(id);
 
 // Waits for the server's background job (it works on its own; this only shows the result while the page is open).
 // A failed read (the phone's network, the screen off) is not a failure of the job: it just tries again.
@@ -57,6 +59,7 @@ async function watchServerJob(job) {
     }
   } finally {
     watching.delete(id);
+    reported.add(id);
   }
 }
 

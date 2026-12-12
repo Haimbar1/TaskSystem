@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { jpegToPdf } from '../lib/jpegPdf.js';
+import { drawInfographic } from '../lib/infographicCanvas.js';
 
 // The meeting as one picture (Haim, 2026-12-06): the problem, the conclusions and the tasks. The problem and the
 // conclusions come from the summary's AI (meetings.infographic); the tasks are drawn from the screen's own list,
-// so the picture always matches it. Inline styles only — that is what lets "הורד כתמונה" draw it into a PNG.
+// so the picture always matches it. The PNG / PDF is drawn by lib/infographicCanvas.js in the same layout — change both together.
 const F = "system-ui, 'Segoe UI', Arial, sans-serif";
 const fmtDue = (d) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString('he-IL', { day: 'numeric', month: 'short' }) : '');
 
@@ -78,49 +79,10 @@ export function InfographicCard({ meeting, users, infographic, cardRef }) {
   );
 }
 
-// Chrome on Android refuses img.decode() for an SVG with HTML inside ("The source image cannot be decoded",
-// Haim 2026-12-12), though the same picture loads and draws fine: so wait for onload instead, the image kept in
-// the page (off screen) while it loads. A data: address, not a Blob one — a Blob SVG with HTML inside taints the
-// canvas and the file can't be made.
-async function loadSvgImage(svg, w, h) {
-  const img = new Image(w, h);
-  img.style.cssText = 'position:fixed;left:-99999px;top:0;opacity:0;pointer-events:none';
-  document.body.appendChild(img);
-  try {
-    await new Promise((resolve, reject) => {
-      img.onload = resolve;
-      img.onerror = () => reject(new Error('הדפדפן לא הצליח לצייר את האינפוגרפיקה לקובץ. נסו שוב, או צלמו מסך שלה.'));
-      img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-    });
-    await new Promise((r) => setTimeout(r, 50)); // let the fonts inside settle before drawing
-    return img;
-  } finally {
-    img.remove();
-  }
-}
-
-// the card drawn onto a canvas: its HTML inside an SVG <foreignObject> (the browser renders it, no library needed)
-async function cardToCanvas(node) {
-  const w = node.offsetWidth;
-  const h = node.offsetHeight;
-  const xml = new XMLSerializer().serializeToString(node);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><foreignObject width="100%" height="100%">${xml.replace('<div ', '<div xmlns="http://www.w3.org/1999/xhtml" ')}</foreignObject></svg>`;
-  const img = await loadSvgImage(svg, w, h);
-  const scale = 2;
-  const canvas = document.createElement('canvas');
-  canvas.width = w * scale;
-  canvas.height = h * scale;
-  const ctx = canvas.getContext('2d');
-  ctx.scale(scale, scale);
-  ctx.fillStyle = '#f8fafc'; // JPEG has no transparency
-  ctx.fillRect(0, 0, w, h);
-  ctx.drawImage(img, 0, 0);
-  return canvas;
-}
 const toBlob = (canvas, type, q) =>
   new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('לא הצלחתי ליצור את הקובץ'))), type, q));
-async function cardToPdf(node) {
-  const canvas = await cardToCanvas(node);
+async function cardToPdf(data) {
+  const canvas = drawInfographic(data);
   const jpeg = new Uint8Array(await (await toBlob(canvas, 'image/jpeg', 0.9)).arrayBuffer());
   return jpegToPdf(jpeg, canvas.width, canvas.height);
 }
@@ -170,7 +132,7 @@ export default function MeetingInfographic({ meeting, users, infographic, onRege
   const download = async () => {
     setErr('');
     try {
-      saveFile(await toBlob(await cardToCanvas(ref.current), 'image/png'), `${base}.png`);
+      saveFile(await toBlob(drawInfographic({ meeting, users, infographic }), 'image/png'), `${base}.png`);
     } catch (e) {
       setErr(hebrewError(e, 'ההורדה נכשלה'));
     }
@@ -182,7 +144,7 @@ export default function MeetingInfographic({ meeting, users, infographic, onRege
     setErr('');
     setSharing(true);
     try {
-      const file = new File([await cardToPdf(ref.current)], `${base}.pdf`, { type: 'application/pdf' });
+      const file = new File([await cardToPdf({ meeting, users, infographic })], `${base}.pdf`, { type: 'application/pdf' });
       if (navigator.canShare?.({ files: [file] })) {
         await navigator.share({ files: [file], title: meeting.title || 'סיכום ישיבה' }).catch((e) => {
           if (e?.name !== 'AbortError') throw e;

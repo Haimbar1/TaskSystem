@@ -140,6 +140,7 @@ export const api = {
   runRecordingJob: (id) => request(`/api/meetings/jobs/${id}/run`, { method: 'POST', body: JSON.stringify({ created_by: getActingUserId() || undefined }) }),
   getRecordingJob: (id) => request(`/api/meetings/jobs/${id}`),
   getRecordingJobs: () => request('/api/meetings/jobs'),
+  retryRecordingJob: (id) => request(`/api/meetings/jobs/${id}/retry`, { method: 'POST' }),
   transcribeRecording: (data) => request('/api/meetings/transcribe', { method: 'POST', body: JSON.stringify(data) }),
   analyzeRecording: (data) =>
     request('/api/meetings/analyze', { method: 'POST', body: JSON.stringify({ created_by: getActingUserId() || undefined, ...data }) }),

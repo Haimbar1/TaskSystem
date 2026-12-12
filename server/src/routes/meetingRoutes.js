@@ -5,7 +5,7 @@ import { requireActor } from '../services/auditLog.js';
 import { resolveCreatorId, createTaskRecord } from '../services/taskCreate.js';
 import { transcribe, formatTranscriptPart, makeInfographic, MissingKeyError } from '../services/aiClient.js';
 import { analyzeUploads } from '../services/recordingAnalysis.js';
-import { enqueueRecordingJob, getRecordingJob, listOpenRecordingJobs, processRecordingJob, runJobSoon } from '../services/recordingJobs.js';
+import { enqueueRecordingJob, getRecordingJob, listOpenRecordingJobs, processRecordingJob, runJobSoon, requeueRecordingJob } from '../services/recordingJobs.js';
 import {
   CHUNK_MAX_BYTES, saveChunk, readAudio, getTranscript, saveTranscript, finishUpload, getMeeting, listMeetings, splitTranscript, saveFormattedPart, replaceParticipants, replaceItems,
   ensureMeetingTables, sendMeetingSummary,
@@ -90,6 +90,13 @@ router.get('/jobs', async (req, res) => {
 // whatever is left).
 router.post('/jobs/:id/run', async (req, res) => {
   if (!isUuid(req.params.id) || !(await getRecordingJob(req.tenantId, req.params.id))) return res.status(404).json({ error: 'לא נמצא' });
+  await processRecordingJob(req.params.id);
+  res.json(await getRecordingJob(req.tenantId, req.params.id));
+});
+
+router.post('/jobs/:id/retry', async (req, res) => {
+  if (!isUuid(req.params.id)) return res.status(404).json({ error: 'לא נמצא' });
+  if (!(await requeueRecordingJob(req.tenantId, req.params.id))) return res.status(409).json({ error: 'העיבוד לא במצב של כישלון' });
   await processRecordingJob(req.params.id);
   res.json(await getRecordingJob(req.tenantId, req.params.id));
 });

@@ -8,7 +8,7 @@ import { findRecordingBackup } from '../lib/recordingBackup.js';
 
 // Only meetings are listed here; a voice note that just makes tasks is never saved as a meeting.
 export default function MeetingsView() {
-  const { refreshKey } = useAppContext();
+  const { refreshKey, bumpRefresh } = useAppContext();
   const [meetings, setMeetings] = useState(null);
   const [error, setError] = useState('');
   const recActive = useRecordingActive();
@@ -19,6 +19,33 @@ export default function MeetingsView() {
     findRecordingBackup().then(setUnfinished).catch(() => {});
   }, [recActive]);
   const [q, setQ] = useState('');
+  // Recordings the server is still summarizing, or that failed (Haim, 2026-12-12: left the page while the
+  // summary was being made and found nothing when back): shown at the top, re-read every 10s while any is
+  // working; when one is done the list of meetings is read again.
+  const [jobs, setJobs] = useState([]);
+  useEffect(() => {
+    let alive = true;
+    let timer;
+    let prevWorking = 0;
+    const read = () =>
+      api
+        .getRecordingJobs()
+        .then((list) => {
+          if (!alive) return;
+          setJobs(list);
+          const working = list.filter((j) => j.state !== 'error').length;
+          if (working < prevWorking) bumpRefresh?.(); // one finished: it is a meeting now
+          prevWorking = working;
+          if (working) timer = setTimeout(read, 10000);
+        })
+        .catch(() => {});
+    read();
+    return () => { alive = false; clearTimeout(timer); };
+  }, [refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  async function retryJob(j) {
+    setJobs((list) => list.map((x) => (x.id === j.id ? { ...x, state: 'running', error: '' } : x)));
+    api.retryRecordingJob(j.id).catch(() => {}).finally(() => bumpRefresh?.());
+  }
 
   // search covers the title, the summary and the full transcript (what someone said)
   useEffect(() => {
@@ -65,6 +92,25 @@ export default function MeetingsView() {
           <button onClick={() => openRecorder('meeting')} className="px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white">שחזר וסכם</button>
         </div>
       )}
+      {jobs.map((j) => (
+        <div
+          key={j.id}
+          className={`mb-2 rounded-lg border p-3 text-sm flex flex-wrap items-center justify-between gap-2 ${j.state === 'error' ? 'border-red-300 bg-red-50 text-red-900' : 'border-teal-200 bg-teal-50 text-teal-900'}`}
+        >
+          <div>
+            <div className="font-medium">
+              {j.state === 'error' ? '⚠️ הסיכום נכשל' : '⏳ הפגישה בעיבוד — השרת מתמלל ומסכם'}: {j.title || 'ישיבה'} ·{' '}
+              {new Date(j.created_at).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' })}
+            </div>
+            <div className="text-xs mt-0.5">
+              {j.state === 'error' ? j.error || 'שגיאה לא ידועה' : 'אפשר לצאת מהדף. הפגישה תופיע ברשימה כשתהיה מוכנה (בפגישה ארוכה זה יכול לקחת כמה דקות).'}
+            </div>
+          </div>
+          {j.state === 'error' && (
+            <button onClick={() => retryJob(j)} className="px-3 py-1.5 rounded bg-red-600 hover:bg-red-500 text-white">נסה שוב</button>
+          )}
+        </div>
+      ))}
       {error && <div className="text-sm text-red-700 mb-2">{error}</div>}
       {meetings && !meetings.length && (
         <p className="text-sm text-gray-500 p-4">{q.trim() ? 'לא נמצאה פגישה עם הטקסט הזה.' : 'עוד אין פגישות. הקליטו ישיבה וסמנו אותה כ"ישיבה".'}</p>

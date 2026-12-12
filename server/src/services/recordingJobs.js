@@ -58,7 +58,7 @@ export async function listOpenRecordingJobs(tenantId) {
   await ensure();
   const { rows } = await pool.query(
     `SELECT ${PUBLIC} FROM recording_jobs
-      WHERE tenant_id = $1 AND state IN ('queued','running','error') AND created_at > now() - interval '2 days'
+      WHERE tenant_id = $1 AND state IN ('queued','running','error') AND created_at > now() - interval '7 days'
       ORDER BY created_at DESC`,
     [tenantId]
   );
@@ -108,6 +108,18 @@ export async function processRecordingJob(id) {
     );
     return final ? 'error' : 'queued';
   }
+}
+
+// "נסה שוב" on a failed job (the meetings page): queued again from the start of its attempts; the pieces
+// already transcribed are kept (meeting_transcripts, a day), so it goes on from where it stopped.
+export async function requeueRecordingJob(tenantId, id) {
+  await ensure();
+  const { rowCount } = await pool.query(
+    `UPDATE recording_jobs SET state = 'queued', attempts = 0, error = '', locked_until = NULL, updated_at = now()
+      WHERE id = $1 AND tenant_id = $2 AND state = 'error'`,
+    [id, tenantId]
+  );
+  return rowCount > 0;
 }
 
 // Best effort right after the enqueue (the browser's own /run call and the cron are what count on Vercel).

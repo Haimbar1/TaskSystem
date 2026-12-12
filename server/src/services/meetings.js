@@ -81,8 +81,9 @@ export async function readAudio(tenantId, uploadId) {
     'SELECT data FROM meeting_audio_chunks WHERE upload_id = $1 AND tenant_id = $2 ORDER BY idx',
     [uploadId, tenantId]
   );
-  await pool.query("DELETE FROM meeting_audio_chunks WHERE created_at < now() - interval '1 day'");
-  await pool.query("DELETE FROM meeting_transcripts WHERE created_at < now() - interval '1 day'");
+  // kept a week, so a meeting whose summary failed (no AI credit, Haim 2026-12-12) can still be summarized
+  await pool.query("DELETE FROM meeting_audio_chunks WHERE created_at < now() - interval '7 days'");
+  await pool.query("DELETE FROM meeting_transcripts WHERE created_at < now() - interval '7 days'");
   return rows.length ? Buffer.concat(rows.map((r) => r.data)) : null;
 }
 

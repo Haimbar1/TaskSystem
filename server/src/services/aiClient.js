@@ -259,7 +259,13 @@ export async function analyze(tenantId, transcript, { kind, userNames = [], toda
     signal: AbortSignal.timeout(280000),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`הסיכום נכשל: ${data?.error?.message || res.status}`);
+  if (!res.ok) {
+    const why = String(data?.error?.message || res.status);
+    // no credit / a bad key won't fix itself: said plainly, and the job stops retrying (MissingKeyError)
+    if (/credit balance|billing/i.test(why)) throw new MissingKeyError('הסיכום נכשל: נגמר הקרדיט במפתח ANTHROPIC_API_KEY של העסק. טענו קרדיט ב-console.anthropic.com (Plans & Billing) ולחצו "נסה שוב" — ההקלטה והתמלול שמורים.');
+    if (res.status === 401 || /invalid x-api-key|authentication/i.test(why)) throw new MissingKeyError('הסיכום נכשל: מפתח ANTHROPIC_API_KEY בפורטל (מזהים וחיבורים) לא תקין. החליפו אותו ולחצו "נסה שוב" — ההקלטה והתמלול שמורים.');
+    throw new Error(`הסיכום נכשל: ${why}`);
+  }
   const text = (data.content || []).map((c) => c.text || '').join('');
   const json = text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1);
   let out;

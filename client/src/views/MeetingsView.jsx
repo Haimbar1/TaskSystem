@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { useAppContext } from '../context/AppContext.jsx';
 import PageFrame from '../components/PageFrame.jsx';
 import { useRecordingActive, openRecorder } from '../lib/activeRecording.js';
+import { findRecordingBackup } from '../lib/recordingBackup.js';
 
 // Only meetings are listed here; a voice note that just makes tasks is never saved as a meeting.
 export default function MeetingsView() {
@@ -11,6 +12,12 @@ export default function MeetingsView() {
   const [meetings, setMeetings] = useState(null);
   const [error, setError] = useState('');
   const recActive = useRecordingActive();
+  // an unfinished recording kept in this browser (left before its summary): always offered here
+  const [unfinished, setUnfinished] = useState(null);
+  useEffect(() => {
+    if (recActive) return;
+    findRecordingBackup().then(setUnfinished).catch(() => {});
+  }, [recActive]);
   const [q, setQ] = useState('');
 
   // search covers the title, the summary and the full transcript (what someone said)
@@ -52,6 +59,12 @@ export default function MeetingsView() {
         placeholder="חיפוש בפגישות: כותרת, סיכום, או משהו שנאמר בתמלול"
         className="w-full border rounded-lg px-3 py-2 text-sm mb-2"
       />
+      {unfinished && !recActive && (
+        <div className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 flex flex-wrap items-center justify-between gap-2">
+          <span>⚠️ יש הקלטה שלא סוכמה ({new Date(unfinished.at).toLocaleString('he-IL')}).</span>
+          <button onClick={() => openRecorder('meeting')} className="px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white">שחזר וסכם</button>
+        </div>
+      )}
       {error && <div className="text-sm text-red-700 mb-2">{error}</div>}
       {meetings && !meetings.length && (
         <p className="text-sm text-gray-500 p-4">{q.trim() ? 'לא נמצאה פגישה עם הטקסט הזה.' : 'עוד אין פגישות. הקליטו ישיבה וסמנו אותה כ"ישיבה".'}</p>

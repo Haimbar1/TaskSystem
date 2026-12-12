@@ -63,7 +63,10 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
   const lostAt = useRef(0);
   const recStateRef = useRef('idle');
   recStateRef.current = recState;
-  useEffect(() => { setRecordingActive(recState !== 'idle'); }, [recState]);
+  // a recording waiting for its summary (step "questions") is kept like one being made (Haim, 2026-12-12: left at
+  // the summary step and came back to nothing)
+  const waiting = step === 'questions' && recState === 'idle';
+  useEffect(() => { setRecordingActive(recState !== 'idle' || waiting); }, [recState, waiting]);
 
   useEffect(() => {
     api.getUsers().then(setUsers).catch(() => {});
@@ -200,11 +203,11 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
 
   // closing or refreshing the browser tab while recording asks first (switching tabs is fine)
   useEffect(() => {
-    if (recState === 'idle') return undefined;
+    if (recState === 'idle' && !waiting) return undefined;
     const warn = (e) => { e.preventDefault(); e.returnValue = ''; };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [recState]);
+  }, [recState, waiting]);
 
   async function start() {
     setError('');
@@ -412,16 +415,22 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
 
   const togglePick = (id) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
 
-  if (minimized && recState !== 'idle') {
+  if (minimized && (recState !== 'idle' || waiting)) {
     return (
       <button
         onClick={() => setMinimized(false)}
         dir="rtl"
         className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-full bg-red-600 hover:bg-red-500 text-white shadow-lg px-4 py-2"
       >
-        <span className={recState === 'recording' ? 'animate-pulse' : ''}>{recState === 'recording' ? '●' : '⏸'}</span>
-        <span className="font-mono">{fmt(seconds)}</span>
-        <span className="text-sm">חזרה להקלטה</span>
+        {waiting ? (
+          <span className="text-sm">📝 ההקלטה מחכה לסיכום — המשך</span>
+        ) : (
+          <>
+            <span className={recState === 'recording' ? 'animate-pulse' : ''}>{recState === 'recording' ? '●' : '⏸'}</span>
+            <span className="font-mono">{fmt(seconds)}</span>
+            <span className="text-sm">חזרה להקלטה</span>
+          </>
+        )}
       </button>
     );
   }
@@ -434,7 +443,18 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
           <h3 className="font-semibold text-gray-800">
             {step === 'review' || step === 'done' ? 'משימות מההקלטה' : initialKind === 'tasks' ? '🎙 הקלטת משימה חדשה' : '🎙 הקלטת פגישה חדשה'}
           </h3>
-          {recState === 'idle' ? (
+          {waiting ? (
+            <div className="flex items-center gap-3">
+              <button onClick={() => setMinimized(true)} className="text-gray-500 hover:text-gray-800 text-sm" title="ההקלטה נשמרת, אפשר לסכם אחר כך">מזער ▁</button>
+              <button
+                onClick={() => window.confirm('לסגור בלי לסכם?\nההקלטה נשארת שמורה בדפדפן הזה — כדי לסכם אחר כך: "פגישות" ← "שחזר וסכם".') && onClose()}
+                className="text-gray-400 hover:text-gray-700 text-lg"
+                aria-label="סגירה"
+              >
+                ✕
+              </button>
+            </div>
+          ) : recState === 'idle' ? (
             <button onClick={onClose} className="text-gray-400 hover:text-gray-700 text-lg" aria-label="סגירה">✕</button>
           ) : (
             <button onClick={() => setMinimized(true)} className="text-gray-500 hover:text-gray-800 text-sm" title="ההקלטה ממשיכה ברקע">מזער ▁</button>
@@ -574,7 +594,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
               )}
 
               <div className="flex justify-between">
-                <button onClick={() => { clearRecordingBackup(); setStep('record'); setKind(initialKind || 'meeting'); setSeconds(0); }} className="px-3 py-2 text-sm text-gray-600 hover:underline">הקלט מחדש</button>
+                <button onClick={() => { if (!window.confirm('להקליט מחדש? ההקלטה הנוכחית תימחק ולא יהיה אפשר לשחזר אותה.')) return; clearRecordingBackup(); setStep('record'); setKind(initialKind || 'meeting'); setSeconds(0); }} className="px-3 py-2 text-sm text-gray-600 hover:underline">הקלט מחדש</button>
                 <button onClick={analyze} className="px-5 py-2 rounded-lg bg-teal-700 hover:bg-teal-600 disabled:opacity-40 text-white font-medium">
                   {kind === 'meeting' ? 'צור סיכום' : 'צור משימות'}
                 </button>

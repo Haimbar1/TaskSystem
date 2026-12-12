@@ -30,7 +30,10 @@ export async function analyzeUploads({ tenantId, creatorId, ids, fileGroups, mim
           return [];
         });
       }
+      const t0 = Date.now();
+      console.log(`[recording] transcribing piece ${ids.indexOf(id) + 1}/${ids.length} (${Math.round(audio.length / 1024)} KB, ${speakers?.length || 0} voices)`);
       t = (await transcribe(tenantId, audio, mime, { diarize: kind === 'meeting', speakers: speakers || [] })) || ' ';
+      console.log(`[recording] piece ${ids.indexOf(id) + 1} transcribed in ${Math.round((Date.now() - t0) / 1000)}s`);
       await saveTranscript(tenantId, id, t);
     }
     parts.push(t.trim());
@@ -60,7 +63,10 @@ export async function analyzeUploads({ tenantId, creatorId, ids, fileGroups, mim
     "SELECT id, name, phone FROM users WHERE tenant_id = $1 AND email IS DISTINCT FROM 'embed@service.local'",
     [tenantId]
   );
+  const a0 = Date.now();
+  console.log(`[recording] summarizing (${transcript.length} chars)`);
   const found = await analyze(tenantId, transcript, { kind, userNames: users.map((u) => u.name), hint, multiFile: groups ? groups.length : 0, noTasks: kind === 'meeting' && !!noTasks });
+  console.log(`[recording] summarized in ${Math.round((Date.now() - a0) / 1000)}s`);
   const items = (kind === 'meeting' && noTasks ? [] : found.items).map((i) => {
     // a task can have several people in charge ("לחיים ולמשה"): all that match are kept for the review of a
     // voice note; a meeting's point keeps one assignee (the first)

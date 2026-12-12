@@ -28,7 +28,9 @@ async function checkOverdue(req, res) {
 // jobs that are waiting or whose run was cut off.
 async function processRecordings(req, res) {
   if (!authorized(req)) return res.status(401).json({ error: 'Unauthorized' });
-  res.json({ jobs: await processDueRecordingJobs() });
+  const jobs = await processDueRecordingJobs();
+  if (jobs.length) console.log('[cron] recordings:', JSON.stringify(jobs));
+  res.json({ jobs });
 }
 router.get('/process-recordings', processRecordings);
 router.post('/process-recordings', processRecordings);

@@ -81,7 +81,11 @@ async function claim(id) {
 export async function processRecordingJob(id) {
   await ensure();
   const job = await claim(id);
-  if (!job) return null;
+  if (!job) {
+    console.log(`[recording] job ${id}: not taken (already running elsewhere or finished)`);
+    return null;
+  }
+  console.log(`[recording] job ${id}: started, attempt ${job.attempts}`);
   const p = job.params || {};
   try {
     const out = await analyzeUploads({
@@ -96,6 +100,7 @@ export async function processRecordingJob(id) {
       participants: p.participants || [],
       noTasks: p.no_tasks,
     });
+    console.log(`[recording] job ${id}: done`);
     await pool.query(`UPDATE recording_jobs SET state = 'done', error = '', meeting_id = $2, locked_until = NULL, updated_at = now() WHERE id = $1`, [id, out.meeting.id]);
     return 'done';
   } catch (err) {

@@ -4,7 +4,7 @@ import { api } from '../api.js';
 import { useAppContext } from '../context/AppContext.jsx';
 import PageFrame from '../components/PageFrame.jsx';
 import { useRecordingActive, openRecorder } from '../lib/activeRecording.js';
-import { findRecordingBackup } from '../lib/recordingBackup.js';
+import { findRecordingBackup, clearRecordingBackup } from '../lib/recordingBackup.js';
 import VoiceSamplesModal from '../components/VoiceSamplesModal.jsx';
 
 // Only meetings are listed here; a voice note that just makes tasks is never saved as a meeting.
@@ -16,10 +16,21 @@ export default function MeetingsView() {
   const [voicesOpen, setVoicesOpen] = useState(false);
   // an unfinished recording kept in this browser (left before its summary): always offered here
   const [unfinished, setUnfinished] = useState(null);
+  // Read again whenever a recording's upload moves on: the banner used to be read the moment the recorder
+  // closed, before the upload finished and the kept copy was cleared, so it stayed on a recording that was
+  // already on the server (Haim, 2026-12-12).
   useEffect(() => {
     if (recActive) return;
-    findRecordingBackup().then(setUnfinished).catch(() => {});
+    const read = () => findRecordingBackup().then(setUnfinished).catch(() => {});
+    read();
+    window.addEventListener('recording-job', read);
+    return () => window.removeEventListener('recording-job', read);
   }, [recActive]);
+  const removeUnfinished = async () => {
+    if (!window.confirm('להסיר את ההקלטה שלא סוכמה? היא תימחק מהדפדפן ולא יהיה אפשר לשחזר אותה.')) return;
+    await clearRecordingBackup(unfinished?.session);
+    setUnfinished(null);
+  };
   const [q, setQ] = useState('');
   // Recordings the server is still summarizing, or that failed (Haim, 2026-12-12: left the page while the
   // summary was being made and found nothing when back): shown at the top, re-read every 10s while any is
@@ -126,7 +137,10 @@ export default function MeetingsView() {
       {unfinished && !recActive && (
         <div className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 flex flex-wrap items-center justify-between gap-2">
           <span>⚠️ יש הקלטה שלא סוכמה ({new Date(unfinished.at).toLocaleString('he-IL')}).</span>
-          <button onClick={() => openRecorder('meeting', { restore: true })} className="px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white">שחזר וסכם</button>
+          <div className="flex gap-2">
+            <button onClick={() => openRecorder('meeting', { restore: true })} className="px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white">שחזר וסכם</button>
+            <button onClick={removeUnfinished} className="px-3 py-1.5 rounded border border-amber-400 hover:bg-amber-100">🗑 הסר</button>
+          </div>
         </div>
       )}
       {jobs.filter((j) => j.state !== 'error').map((j) => (

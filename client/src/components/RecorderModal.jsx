@@ -74,7 +74,10 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
     if (restore) {
       findRecordingBackup().then((b) => {
         if (b?.pieces?.length) recover(b);
-        else setError('לא נמצאה בדפדפן הזה הקלטה לשחזור. אם הסיכום נכשל אחרי שההקלטה הועלתה — היא מופיעה בלשונית "פגישות" עם "נסה שוב".');
+        else {
+          clearRecordingBackup(); // whatever is left of it can't be restored: no banner for it any more
+          setError('לא נמצאה בדפדפן הזה הקלטה לשחזור. אם ההקלטה כבר הועלתה — היא בעיבוד או כבר מופיעה בלשונית "פגישות" (ואם הסיכום נכשל — שם יש "נסה שוב").');
+        }
       });
     } else if (!review) findRecordingBackup().then(setBackup);
     return () => {

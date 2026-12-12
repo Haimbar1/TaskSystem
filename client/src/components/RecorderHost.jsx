@@ -16,7 +16,10 @@ export default function RecorderHost() {
     const open = (e) => setOpen((o) => o || e.detail); // already open (recording): stays as it is
     window.addEventListener('open-recorder', open);
     findRecordingBackup().then((b) => b && setFound(b)).catch(() => {});
-    return () => window.removeEventListener('open-recorder', open);
+    // once a recording is on the server its kept copy is cleared: drop the notice too
+    const recheck = () => findRecordingBackup().then((b) => { if (!b) setFound(null); }).catch(() => {});
+    window.addEventListener('recording-job', recheck);
+    return () => { window.removeEventListener('open-recorder', open); window.removeEventListener('recording-job', recheck); };
   }, []);
 
   return (

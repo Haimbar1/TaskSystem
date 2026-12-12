@@ -26,6 +26,6 @@ export function useRecordingActive() {
 // The recorder lives at the top of the app (RecorderHost in App.jsx), not inside a page, so moving to
 // another page / module never stops a recording (Haim, 2026-12-12: "moved to another module mid-meeting and
 // lost it"). Every "🎙 הקלטת…" button opens it through here.
-export function openRecorder(kind) {
-  window.dispatchEvent(new CustomEvent('open-recorder', { detail: kind === 'tasks' ? 'tasks' : 'meeting' }));
+export function openRecorder(kind, { restore = false } = {}) {
+  window.dispatchEvent(new CustomEvent('open-recorder', { detail: { kind: kind === 'tasks' ? 'tasks' : 'meeting', restore } }));
 }

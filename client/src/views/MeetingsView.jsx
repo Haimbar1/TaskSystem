@@ -89,7 +89,7 @@ export default function MeetingsView() {
       {unfinished && !recActive && (
         <div className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 flex flex-wrap items-center justify-between gap-2">
           <span>⚠️ יש הקלטה שלא סוכמה ({new Date(unfinished.at).toLocaleString('he-IL')}).</span>
-          <button onClick={() => openRecorder('meeting')} className="px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white">שחזר וסכם</button>
+          <button onClick={() => openRecorder('meeting', { restore: true })} className="px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white">שחזר וסכם</button>
         </div>
       )}
       {jobs.map((j) => (

@@ -23,7 +23,8 @@ const SEG_SECONDS = 600;
 const fmt = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
 // review: a finished voice-note job's { items, summary }, to go straight to the review step
-export default function RecorderModal({ onClose, initialKind = null, review = null }) {
+// restore: opened from "שחזר וסכם" — the kept recording is restored at once and goes to the summary step
+export default function RecorderModal({ onClose, initialKind = null, review = null, restore = false }) {
   const { user, bumpRefresh } = useAppContext();
   const navigate = useNavigate();
   const [step, setStep] = useState(review ? 'review' : 'record'); // record | questions | review | done
@@ -70,7 +71,12 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
 
   useEffect(() => {
     api.getUsers().then(setUsers).catch(() => {});
-    if (!review) findRecordingBackup().then(setBackup);
+    if (restore) {
+      findRecordingBackup().then((b) => {
+        if (b?.pieces?.length) recover(b);
+        else setError('לא נמצאה בדפדפן הזה הקלטה לשחזור. אם הסיכום נכשל אחרי שההקלטה הועלתה — היא מופיעה בלשונית "פגישות" עם "נסה שוב".');
+      });
+    } else if (!review) findRecordingBackup().then(setBackup);
     return () => {
       finishing.current = true; // the stopping tracks must not start another piece
       setRecordingActive(false);
@@ -300,9 +306,9 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
     setMinimized(false);
     setRecState('idle');
   }
-  function recover() {
-    pieces.current = backup.pieces;
-    session.current = backup.session;
+  function recover(found = backup) {
+    pieces.current = found.pieces;
+    session.current = found.session;
     uploaded.current = [];
     setSeconds(0);
     setBackup(null);
@@ -470,7 +476,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
                 <div className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded p-3 space-y-2">
                   <div>נמצאה הקלטה שלא הסתיימה ({new Date(backup.at).toLocaleString('he-IL')}). אפשר לשחזר אותה ולהמשיך לסיכום.</div>
                   <div className="flex justify-center gap-2">
-                    <button onClick={recover} className="px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white">שחזר הקלטה</button>
+                    <button onClick={() => recover()} className="px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white">שחזר הקלטה</button>
                     <button onClick={discardBackup} className="px-3 py-1.5 rounded border">מחק</button>
                   </div>
                 </div>

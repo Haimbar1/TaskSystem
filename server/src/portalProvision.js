@@ -49,13 +49,17 @@ export async function provisionFromPortal(payload) {
 
   const email = String(payload.email || '').toLowerCase().trim();
   let user;
-  ({ rows } = await pool.query('SELECT * FROM users WHERE tenant_id = $1 AND lower(email) = $2', [tenantId, email]));
-  user = rows[0];
-
-  if (!user && payload.isSuperAdmin) {
+  if (payload.isSuperAdmin) {
     // A platform super admin already has a row in some business; they switch between businesses
-    // via the session (see middleware/tenant.js) instead of getting a copy in each one.
+    // via the session (see middleware/tenant.js) instead of getting a copy in each one. Checked
+    // first: a plain member row with the same e-mail in this business (e.g. one syncPortalMembers
+    // added) must not replace it, or the super admin loses every setting in that business.
     ({ rows } = await pool.query('SELECT * FROM users WHERE lower(email) = $1 AND is_super_admin = true LIMIT 1', [email]));
+    user = rows[0];
+  }
+
+  if (!user) {
+    ({ rows } = await pool.query('SELECT * FROM users WHERE tenant_id = $1 AND lower(email) = $2', [tenantId, email]));
     user = rows[0];
   }
 

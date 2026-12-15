@@ -11,6 +11,12 @@ import VoiceInput, { appendSpoken } from '../components/VoiceInput.jsx';
 import { useRecordingActive, openRecorder } from '../lib/activeRecording.js';
 
 const toDate = (v) => (v ? String(v).slice(0, 10) : null);
+// a moment ↔ the "YYYY-MM-DDTHH:mm" of a datetime-local field, in the local time zone
+const toLocalInput = (v) => {
+  if (!v) return '';
+  const d = new Date(v);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+};
 
 export default function MeetingDetailView() {
   const { id } = useParams();
@@ -38,7 +44,7 @@ export default function MeetingDetailView() {
   }, [id]);
 
   latest.current = m;
-  const payload = (x) => ({ title: x.title, summary: x.summary, participants: x.participants, items: x.items });
+  const payload = (x) => ({ title: x.title, summary: x.summary, participants: x.participants, items: x.items, started_at: x.started_at || null });
   // Saves without reloading the screen from the answer, so what is being typed is never replaced.
   useEffect(() => {
     if (saveState !== 'dirty') return undefined;
@@ -124,7 +130,7 @@ export default function MeetingDetailView() {
   return (
     <PageFrame
       title={m.title || 'ישיבה'}
-      subtitle={`${new Date(m.created_at).toLocaleString('he-IL', { dateStyle: 'medium', timeStyle: 'short' })}${m.created_by_name ? ` · ${m.created_by_name}` : ''}`}
+      subtitle={`${new Date(m.started_at || m.created_at).toLocaleString('he-IL', { dateStyle: 'medium', timeStyle: 'short' })}${m.created_by_name ? ` · ${m.created_by_name}` : ''}`}
       actions={
         <div className="flex flex-wrap items-center gap-2">
           {/* a clear way out of a meeting, and a new recording from here (Haim, 2026-12-12) */}
@@ -169,6 +175,20 @@ export default function MeetingDetailView() {
           <div className="mt-1 flex gap-2 items-center">
             <input value={m.title} onChange={(e) => set({ title: e.target.value })} className="w-full border rounded px-2 py-1.5" />
             <VoiceInput onText={(t) => set({ title: appendSpoken(m.title, t) })} />
+          </div>
+        </label>
+        {/* when the meeting took place: the recording's start; older meetings show when they were summarized
+            until a time is set here (Haim, 2026-12-15) */}
+        <label className="block text-sm">
+          <span className="text-gray-700">מועד הישיבה</span>
+          <div className="mt-1 flex flex-wrap gap-2 items-center">
+            <input
+              type="datetime-local"
+              value={toLocalInput(m.started_at || m.created_at)}
+              onChange={(e) => e.target.value && set({ started_at: new Date(e.target.value).toISOString() })}
+              className="border rounded px-2 py-1.5"
+            />
+            {!m.started_at && <span className="text-xs text-amber-700">זו שעת התמלול — אפשר לתקן לשעה שבה הישיבה התחילה</span>}
           </div>
         </label>
         <label className="block text-sm">

@@ -21,6 +21,9 @@ CREATE TABLE IF NOT EXISTS meetings (
 );
 ALTER TABLE meetings ADD COLUMN IF NOT EXISTS transcript_formatted TEXT NOT NULL DEFAULT '';
 ALTER TABLE meetings ADD COLUMN IF NOT EXISTS infographic JSONB;
+-- when the meeting itself started (the recording's start), not when it was transcribed (Haim, 2026-12-15);
+-- empty for older meetings, which show created_at
+ALTER TABLE meetings ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS meetings_tenant_created ON meetings (tenant_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS meeting_participants (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -112,7 +115,8 @@ export async function finishUpload(tenantId, uploadId) {
 export async function getMeeting(tenantId, id) {
   await ensureMeetingTables();
   const { rows } = await pool.query(
-    `SELECT m.id, m.title, m.summary, m.transcript, m.transcript_formatted, m.infographic, m.created_at, m.summary_sent_at, m.created_by, u.name AS created_by_name
+    `SELECT m.id, m.title, m.summary, m.transcript, m.transcript_formatted, m.infographic, m.created_at, m.started_at,
+            COALESCE(m.started_at, m.created_at) AS held_at, m.summary_sent_at, m.created_by, u.name AS created_by_name
        FROM meetings m LEFT JOIN users u ON u.id = m.created_by WHERE m.id = $1 AND m.tenant_id = $2`,
     [id, tenantId]
   );
@@ -144,14 +148,22 @@ export async function listMeetings(tenantId, q = '') {
                 FROM (SELECT CASE WHEN m.transcript ILIKE $2 THEN m.transcript ELSE m.summary END AS src) s) AS snippet`;
   }
   const { rows } = await pool.query(
-    `SELECT m.id, m.title, m.created_at, m.summary_sent_at, ${snippet},
+    `SELECT m.id, m.title, m.created_at, m.started_at, COALESCE(m.started_at, m.created_at) AS held_at, m.summary_sent_at, ${snippet},
             (SELECT count(*) FROM meeting_participants p WHERE p.meeting_id = m.id)::int AS participants,
             (SELECT count(*) FROM meeting_action_items i WHERE i.meeting_id = m.id)::int AS items,
             (SELECT count(*) FROM meeting_action_items i WHERE i.meeting_id = m.id AND i.task_id IS NOT NULL)::int AS tasks
-       FROM meetings m WHERE m.tenant_id = $1${where} ORDER BY m.created_at DESC LIMIT 200`,
+       FROM meetings m WHERE m.tenant_id = $1${where} ORDER BY COALESCE(m.started_at, m.created_at) DESC LIMIT 200`,
     params
   );
   return rows;
+}
+
+// A meeting's start time from the browser: a real past moment (an ISO string), else null.
+export function parseStartedAt(v) {
+  if (!v) return null;
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime()) || d.getTime() > Date.now() + 5 * 60 * 1000 || d.getFullYear() < 2000) return null;
+  return d.toISOString();
 }
 
 // Replaces a meeting's participants / action items (the review screen sends the whole list).

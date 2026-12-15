@@ -195,7 +195,7 @@ export default function MeetingsView() {
             <div>
               <div className="font-medium text-gray-800">{m.title || 'ישיבה'}</div>
               <div className="text-xs text-gray-500">
-                {new Date(m.created_at).toLocaleString('he-IL', { dateStyle: 'medium', timeStyle: 'short' })} · {m.participants} משתתפים
+                {new Date(m.held_at || m.created_at).toLocaleString('he-IL', { dateStyle: 'medium', timeStyle: 'short' })} · {m.participants} משתתפים
               </div>
               {m.snippet && <div className="text-xs text-gray-600 mt-1 max-w-xl">…{m.snippet}…</div>}
             </div>

@@ -99,6 +99,7 @@ export async function processRecordingJob(id) {
       hint: p.hint,
       participants: p.participants || [],
       noTasks: p.no_tasks,
+      startedAt: p.started_at,
     });
     console.log(`[recording] job ${id}: done`);
     await pool.query(`UPDATE recording_jobs SET state = 'done', error = '', meeting_id = $2, locked_until = NULL, updated_at = now() WHERE id = $1`, [id, out.meeting.id]);

@@ -20,6 +20,28 @@ import { backupChunk, clearRecordingBackup, findRecordingBackup } from '../lib/r
 //  5. voice note: review the proposed tasks and create them; meeting: open the meeting page
 // a recording is cut into pieces of this many seconds, each transcribed in a request of its own
 const SEG_SECONDS = 600;
+// A file's recording began its length before it was saved (lastModified); the earliest of several files.
+// Without a readable length, the time it was saved.
+function audioSeconds(file) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const a = new Audio();
+    const done = (v) => { URL.revokeObjectURL(url); resolve(v); };
+    a.preload = 'metadata';
+    a.onloadedmetadata = () => done(Number.isFinite(a.duration) ? a.duration : 0);
+    a.onerror = () => done(0);
+    setTimeout(() => done(0), 5000);
+    a.src = url;
+  });
+}
+async function filesStartedAt(files) {
+  const times = [];
+  for (const f of files) {
+    if (!f.lastModified) continue;
+    times.push(f.lastModified - (await audioSeconds(f)) * 1000);
+  }
+  return times.length ? new Date(Math.min(...times)).toISOString() : null;
+}
 const fmt = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
 // review: a finished voice-note job's { items, summary }, to go straight to the review step
@@ -55,6 +77,8 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
   const fileGroups = useRef([]); // several files uploaded together: [{ name, count of pieces }] — [] for one recording
   const uploaded = useRef([]); // per piece: its upload id once it is on the server (a retry doesn't send it again)
   const session = useRef(''); // id of this recording's backup in IndexedDB
+  // when the meeting began: the recording's start, or for files the time they were recorded (Haim, 2026-12-15)
+  const startedAt = useRef(null);
   const pieceNo = useRef(0);
   const [minimized, setMinimized] = useState(false); // the window is hidden, the recording goes on
   const [backup, setBackup] = useState(null); // an unfinished recording found from an earlier time
@@ -237,6 +261,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
     uploaded.current = [];
     finishing.current = false;
     session.current = crypto.randomUUID();
+    startedAt.current = new Date().toISOString();
     pieceNo.current = 0;
     setBackup(null);
     clearRecordingBackup(); // an older unfinished recording is replaced by this one
@@ -312,6 +337,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
   function recover(found = backup) {
     pieces.current = found.pieces;
     session.current = found.session;
+    startedAt.current = found.startedAt ? new Date(found.startedAt).toISOString() : null;
     uploaded.current = [];
     setSeconds(0);
     setBackup(null);
@@ -371,6 +397,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
     }
     pieces.current = all;
     fileGroups.current = groups;
+    startedAt.current = await filesStartedAt(files);
     uploaded.current = [];
     setSeconds(0);
     goOn();
@@ -403,6 +430,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
       defaultAssignee,
       defaultDue,
       backupId: session.current,
+      startedAt: startedAt.current,
     });
     onClose();
   }

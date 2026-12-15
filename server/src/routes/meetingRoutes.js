@@ -8,7 +8,7 @@ import { analyzeUploads } from '../services/recordingAnalysis.js';
 import { enqueueRecordingJob, getRecordingJob, listOpenRecordingJobs, processRecordingJob, requeueRecordingJob, dismissRecordingJobs } from '../services/recordingJobs.js';
 import {
   CHUNK_MAX_BYTES, saveChunk, readAudio, getTranscript, saveTranscript, finishUpload, getMeeting, listMeetings, splitTranscript, saveFormattedPart, replaceParticipants, replaceItems,
-  ensureMeetingTables, sendMeetingSummary,
+  ensureMeetingTables, sendMeetingSummary, parseStartedAt,
 } from '../services/meetings.js';
 import { moveTargets, mayMoveTo, targetUsers, moveMeeting } from '../services/meetingMove.js';
 
@@ -54,7 +54,7 @@ router.post('/transcribe', async (req, res) => {
 //  kind 'tasks'   → a voice note: nothing is saved here, the proposed tasks are returned for review.
 // body: { upload_id, mime, kind, title?, hint?, participants?: [{ user_id?, name, phone? }] }
 router.post('/analyze', async (req, res) => {
-  const { upload_id, upload_ids, file_groups, mime, kind, title, hint, participants = [], no_tasks } = req.body || {};
+  const { upload_id, upload_ids, file_groups, mime, kind, title, hint, participants = [], no_tasks, started_at } = req.body || {};
   // one recording, or the pieces of a long one in order
   const ids = Array.isArray(upload_ids) && upload_ids.length ? upload_ids : [upload_id];
   if (!ids.every(isUuid) || !['meeting', 'tasks'].includes(kind)) return res.status(400).json({ error: 'בקשה לא תקינה' });
@@ -62,7 +62,7 @@ router.post('/analyze', async (req, res) => {
     const out = await analyzeUploads({
       tenantId: req.tenantId,
       creatorId: kind === 'meeting' ? await resolveCreatorId(req) : null,
-      ids, fileGroups: file_groups, mime, kind, title, hint, participants, noTasks: no_tasks,
+      ids, fileGroups: file_groups, mime, kind, title, hint, participants, noTasks: no_tasks, startedAt: started_at,
     });
     res.status(kind === 'meeting' ? 201 : 200).json(out);
   } catch (err) {
@@ -75,10 +75,10 @@ router.post('/analyze', async (req, res) => {
 // summarizes it by itself (services/recordingJobs.js, kicked off here and finished by the cron if needed),
 // creates the meeting, and the browser can be closed. body: { upload_ids, file_groups?, mime, title?, hint?, participants?, no_tasks? }
 router.post('/jobs', async (req, res) => {
-  const { upload_ids, file_groups, mime, title, hint, participants = [], no_tasks } = req.body || {};
+  const { upload_ids, file_groups, mime, title, hint, participants = [], no_tasks, started_at } = req.body || {};
   if (!Array.isArray(upload_ids) || !upload_ids.length || !upload_ids.every(isUuid)) return res.status(400).json({ error: 'בקשה לא תקינה' });
   const creatorId = await resolveCreatorId(req);
-  const job = await enqueueRecordingJob(req.tenantId, creatorId, { upload_ids, file_groups, mime, title, hint, participants, no_tasks });
+  const job = await enqueueRecordingJob(req.tenantId, creatorId, { upload_ids, file_groups, mime, title, hint, participants, no_tasks, started_at: parseStartedAt(started_at) });
   // Not started here: on Vercel a function is frozen once it has answered, so work started after the answer
   // stalls (it claimed the job, then sat frozen, and the browser's /run found it taken — a 3-minute meeting
   // waited ~6 minutes for the cron, 2026-12-12). The browser's POST /jobs/:id/run does it, the cron backs it up.
@@ -175,6 +175,7 @@ router.post('/:id/move', async (req, res) => {
     const ok = await moveMeeting(req.tenantId, req.params.id, tenant_id, Array.isArray(participants) ? participants : []);
     if (!ok) return res.status(404).json({ error: 'לא נמצא' });
     const { rows } = await pool.query('SELECT name FROM tenants WHERE id = $1', [tenant_id]);
+    console.log(`[meeting] ${req.params.id} moved from business ${req.tenantId} to ${tenant_id} by ${req.user.email}`);
     res.json({ ok: true, tenant_id, tenant_name: rows[0]?.name || '' });
   } catch (err) {
     console.error('POST /api/meetings/:id/move failed:', err);
@@ -194,13 +195,15 @@ router.patch('/:id', async (req, res) => {
   if (!isUuid(req.params.id)) return res.status(404).json({ error: 'לא נמצא' });
   const existing = await getMeeting(req.tenantId, req.params.id);
   if (!existing) return res.status(404).json({ error: 'לא נמצא' });
-  const { title, summary, participants, items } = req.body || {};
+  const { title, summary, participants, items, started_at } = req.body || {};
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    await client.query('UPDATE meetings SET title = $1, summary = $2 WHERE id = $3', [
+    await client.query('UPDATE meetings SET title = $1, summary = $2, started_at = $3 WHERE id = $4', [
       typeof title === 'string' ? title.trim() : existing.title,
       typeof summary === 'string' ? summary : existing.summary,
+      // "מועד הישיבה": sent → that time (empty → back to when it was recorded); not sent → unchanged
+      started_at === undefined ? existing.started_at : parseStartedAt(started_at),
       existing.id,
     ]);
     if (Array.isArray(participants)) await replaceParticipants(client, existing.id, participants);

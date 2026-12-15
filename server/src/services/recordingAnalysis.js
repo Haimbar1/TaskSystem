@@ -1,7 +1,7 @@
 import { pool } from '../db.js';
 import { transcribe, analyze, matchUser } from './aiClient.js';
 import { speakersForMeeting } from './voiceSamples.js';
-import { getTranscript, readAudio, saveTranscript, finishUpload, getMeeting, replaceParticipants, replaceItems } from './meetings.js';
+import { getTranscript, readAudio, saveTranscript, finishUpload, getMeeting, replaceParticipants, replaceItems, parseStartedAt } from './meetings.js';
 
 export class HttpError extends Error {
   constructor(status, message) {
@@ -15,7 +15,7 @@ export class HttpError extends Error {
 //  kind 'meeting' → saved as a meeting (participants + action items) → { kind, meeting }
 //  kind 'tasks'   → nothing saved, the proposed tasks are returned → { kind, transcript, summary, items }
 // fileGroups: several files uploaded together — how many pieces each has, so each is read as its own file.
-export async function analyzeUploads({ tenantId, creatorId, ids, fileGroups, mime, kind, title, hint, participants = [], noTasks }) {
+export async function analyzeUploads({ tenantId, creatorId, ids, fileGroups, mime, kind, title, hint, participants = [], noTasks, startedAt = null }) {
   const parts = [];
   // the participants' voice samples, so their speech is named by their voice (read once, only if needed)
   let speakers = null;
@@ -90,8 +90,8 @@ export async function analyzeUploads({ tenantId, creatorId, ids, fileGroups, mim
   try {
     await client.query('BEGIN');
     const { rows } = await client.query(
-      'INSERT INTO meetings (tenant_id, title, summary, transcript, created_by, infographic) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
-      [tenantId, String(title || '').trim() || found.title || 'ישיבה', found.summary, transcript, creatorId, found.infographic ? JSON.stringify(found.infographic) : null]
+      'INSERT INTO meetings (tenant_id, title, summary, transcript, created_by, infographic, started_at) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id',
+      [tenantId, String(title || '').trim() || found.title || 'ישיבה', found.summary, transcript, creatorId, found.infographic ? JSON.stringify(found.infographic) : null, parseStartedAt(startedAt)]
     );
     id = rows[0].id;
     await replaceParticipants(client, id, chosen);

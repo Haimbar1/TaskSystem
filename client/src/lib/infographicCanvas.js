@@ -120,7 +120,7 @@ function layout(ctx, draw, { meeting, users, infographic }) {
   const g = infographic || {};
   const tasks = (meeting.items || []).filter((i) => !i.skip && (i.title || '').trim());
   const nameOf = (i) => users.find((u) => u.id === i.assignee_user_id)?.name || '';
-  const date = new Date(meeting.created_at).toLocaleDateString('he-IL', { dateStyle: 'long' });
+  const date = new Date(meeting.started_at || meeting.created_at).toLocaleDateString('he-IL', { dateStyle: 'long' });
   const people = (meeting.participants || []).map((p) => p.name).filter(Boolean);
   const right = W - PAD;
   let y = PAD;

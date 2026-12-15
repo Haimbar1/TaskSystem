@@ -66,7 +66,8 @@ export async function findRecordingBackup() {
       byPiece.get(r.piece).blobs.push(r.blob);
     }
     const pieces = [...byPiece.entries()].sort((a, b) => a[0] - b[0]).map(([, p]) => new Blob(p.blobs, { type: p.mime || 'audio/webm' }));
-    return { session: latest, pieces, at: Math.max(...mine.map((r) => r.at)) };
+    // startedAt: about when the recording began (its first saved part), the meeting's time
+    return { session: latest, pieces, at: Math.max(...mine.map((r) => r.at)), startedAt: Math.min(...mine.map((r) => r.at)) - 10000 }; // a part is saved every 10s
   } catch {
     return null;
   }

@@ -126,6 +126,9 @@ export const api = {
   getMeeting: (id) => request(`/api/meetings/${id}`),
   updateMeeting: (id, data) => request(`/api/meetings/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   deleteMeeting: (id) => request(`/api/meetings/${id}`, { method: 'DELETE' }),
+  getMeetingMoveTargets: () => request('/api/meetings/move-targets'),
+  getMeetingMoveTargetUsers: (tenantId) => request(`/api/meetings/move-targets/${tenantId}/users`),
+  moveMeeting: (id, data) => request(`/api/meetings/${id}/move`, { method: 'POST', body: JSON.stringify(data) }),
   uploadMeetingAudio: (uploadId, idx, blob) =>
     request(`/api/meetings/audio/${uploadId}/${idx}`, {
       method: 'PUT',

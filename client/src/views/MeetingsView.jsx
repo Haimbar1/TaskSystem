@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAppContext } from '../context/AppContext.jsx';
 import PageFrame from '../components/PageFrame.jsx';
@@ -12,6 +12,7 @@ export default function MeetingsView() {
   const { refreshKey, bumpRefresh } = useAppContext();
   const [meetings, setMeetings] = useState(null);
   const [error, setError] = useState('');
+  const movedMsg = useLocation().state?.moved || ''; // a meeting was just moved to another business
   const recActive = useRecordingActive();
   const [voicesOpen, setVoicesOpen] = useState(false);
   // an unfinished recording kept in this browser (left before its summary): always offered here
@@ -182,6 +183,7 @@ export default function MeetingsView() {
           )}
         </div>
       )}
+      {movedMsg && <div className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded p-2 mb-2">{movedMsg}</div>}
       {error && <div className="text-sm text-red-700 mb-2">{error}</div>}
       {meetings && !meetings.length && (
         <p className="text-sm text-gray-500 p-4">{q.trim() ? 'לא נמצאה פגישה עם הטקסט הזה.' : 'עוד אין פגישות. הקליטו ישיבה וסמנו אותה כ"ישיבה".'}</p>

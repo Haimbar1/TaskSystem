@@ -10,6 +10,7 @@ import {
   CHUNK_MAX_BYTES, saveChunk, readAudio, getTranscript, saveTranscript, finishUpload, getMeeting, listMeetings, splitTranscript, saveFormattedPart, replaceParticipants, replaceItems,
   ensureMeetingTables, sendMeetingSummary,
 } from '../services/meetings.js';
+import { moveTargets, mayMoveTo, targetUsers, moveMeeting } from '../services/meetingMove.js';
 
 const router = Router();
 const isUuid = (s) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(s));
@@ -154,6 +155,30 @@ router.post('/:id/format-transcript', async (req, res) => {
   } catch (err) {
     console.error('POST /api/meetings/:id/format-transcript failed:', err);
     res.status(err instanceof MissingKeyError ? 424 : 500).json({ error: err.message });
+  }
+});
+
+// "העבר לעסק אחר": the businesses this person may move a meeting to, and the people of one of them.
+router.get('/move-targets', async (req, res) => {
+  res.json(await moveTargets(req));
+});
+router.get('/move-targets/:tenantId/users', async (req, res) => {
+  if (!isUuid(req.params.tenantId) || !(await mayMoveTo(req, req.params.tenantId))) return res.status(403).json({ error: 'אין גישה לעסק הזה' });
+  res.json(await targetUsers(req.params.tenantId));
+});
+// body: { tenant_id, participants: [{ user_id?, name, phone? }] } — the participants picked from the new business
+router.post('/:id/move', async (req, res) => {
+  const { tenant_id, participants } = req.body || {};
+  if (!isUuid(req.params.id)) return res.status(404).json({ error: 'לא נמצא' });
+  if (!isUuid(tenant_id) || !(await mayMoveTo(req, tenant_id))) return res.status(403).json({ error: 'אין גישה לעסק הזה' });
+  try {
+    const ok = await moveMeeting(req.tenantId, req.params.id, tenant_id, Array.isArray(participants) ? participants : []);
+    if (!ok) return res.status(404).json({ error: 'לא נמצא' });
+    const { rows } = await pool.query('SELECT name FROM tenants WHERE id = $1', [tenant_id]);
+    res.json({ ok: true, tenant_id, tenant_name: rows[0]?.name || '' });
+  } catch (err) {
+    console.error('POST /api/meetings/:id/move failed:', err);
+    res.status(500).json({ error: err.message });
   }
 });
 

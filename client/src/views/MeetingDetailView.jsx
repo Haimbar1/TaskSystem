@@ -6,6 +6,7 @@ import PageFrame from '../components/PageFrame.jsx';
 import TranscriptPanel from '../components/TranscriptPanel.jsx';
 import ActionItemsEditor from '../components/ActionItemsEditor.jsx';
 import MeetingInfographic, { infographicPdfBase64 } from '../components/MeetingInfographic.jsx';
+import MoveMeetingDialog from '../components/MoveMeetingDialog.jsx';
 import VoiceInput, { appendSpoken } from '../components/VoiceInput.jsx';
 import { useRecordingActive, openRecorder } from '../lib/activeRecording.js';
 
@@ -16,7 +17,8 @@ export default function MeetingDetailView() {
   const [sp] = useSearchParams();
   const found = sp.get('q') || ''; // arrived from a search: the transcript opens with the words marked
   const navigate = useNavigate();
-  const { bumpRefresh } = useAppContext();
+  const { bumpRefresh, user } = useAppContext();
+  const [moveOpen, setMoveOpen] = useState(false);
   const recActive = useRecordingActive();
   const [m, setM] = useState(null);
   const [users, setUsers] = useState([]);
@@ -280,14 +282,36 @@ export default function MeetingDetailView() {
           >
             {m.summary_sent_at ? 'שלח שוב בוואטסאפ' : 'שלח סיכום בוואטסאפ'}
           </button>
+          {!user?.is_embed && (
+            <button
+              disabled={busy}
+              onClick={() => run(async () => { await save(); setMoveOpen(true); })}
+              className="px-4 py-2 rounded-lg border border-teal-600 text-teal-700 hover:bg-teal-50 text-sm mr-auto"
+            >
+              העבר לעסק אחר
+            </button>
+          )}
           <button
             disabled={busy}
             onClick={() => window.confirm('למחוק את הפגישה כולה (סיכום, משתתפים ותמלול)? משימות שנוצרו ממנה יישארו.') && run(async () => { await api.deleteMeeting(id); navigate('/meetings'); })}
-            className="px-4 py-2 rounded-lg text-sm text-red-600 hover:bg-red-50 mr-auto"
+            className={`px-4 py-2 rounded-lg text-sm text-red-600 hover:bg-red-50 ${user?.is_embed ? 'mr-auto' : ''}`}
           >
             מחק את הפגישה
           </button>
         </div>
+
+        {moveOpen && (
+          <MoveMeetingDialog
+            meeting={m}
+            users={users}
+            onClose={() => setMoveOpen(false)}
+            onMoved={(r) => {
+              pending_.current = false;
+              setSaveState('idle');
+              navigate('/meetings', { state: { moved: `הפגישה "${m.title || 'ישיבה'}" הועברה לעסק ${r.tenant_name}. היא מופיעה עכשיו בפגישות של העסק הזה.` } });
+            }}
+          />
+        )}
 
         <TranscriptPanel meeting={m} initialQuery={found} onFormatted={(f) => setM((prev) => ({ ...prev, transcript_formatted: f }))} setMsg={setMsg} />
       </div>

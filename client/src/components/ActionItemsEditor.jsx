@@ -1,10 +1,15 @@
 // The action items of a meeting / voice note: title, assignee and due date per row. What the
 // recording didn't say (no assignee, no date) is highlighted so the person fills it in before the
 // tasks are created. A checkbox per row (it.skip, kept only here) leaves that point out of the tasks.
+// `tasks` (optional, task id -> task) and `onOpenTask`: a point already made into a task links to it
+// (Haim, 2026-12-17), with the task's status as it is now.
 import AssigneePicker from './AssigneePicker.jsx';
+import { STATUS_COLOR_OPTIONS } from '../constants.js';
+import { useAppContext } from '../context/AppContext.jsx';
 import VoiceInput, { appendSpoken } from './VoiceInput.jsx';
 
-export default function ActionItemsEditor({ items, users, onChange, disabled = false }) {
+export default function ActionItemsEditor({ items, users, onChange, disabled = false, tasks = null, onOpenTask = null }) {
+  const { statuses } = useAppContext();
   const set = (i, patch) => onChange(items.map((it, j) => (j === i ? { ...it, ...patch } : it)));
   const remove = (i) => onChange(items.filter((_, j) => j !== i));
   const missing = 'border-amber-400 bg-amber-50';
@@ -34,7 +39,26 @@ export default function ActionItemsEditor({ items, users, onChange, disabled = f
               />
               {!locked && <VoiceInput onText={(t) => set(i, { title: appendSpoken(it.title, t) })} />}
               {it.task_id ? (
-                <span className="text-xs text-emerald-700 self-center whitespace-nowrap">✓ נוצרה משימה</span>
+                onOpenTask ? (
+                  (() => {
+                    const t = tasks?.[it.task_id];
+                    const st = t && statuses.find((s) => s.key === t.status);
+                    const colors = STATUS_COLOR_OPTIONS[st?.color] || STATUS_COLOR_OPTIONS.gray;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => onOpenTask(it.task_id)}
+                        title="פתיחת המשימה"
+                        className="flex items-center gap-1.5 self-center whitespace-nowrap text-xs px-2 py-1 rounded-md border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-900"
+                      >
+                        {st && <span className={`px-1.5 py-0.5 rounded-full ${colors.badge}`}>{st.label}</span>}
+                        🔗 פתח משימה
+                      </button>
+                    );
+                  })()
+                ) : (
+                  <span className="text-xs text-emerald-700 self-center whitespace-nowrap">✓ נוצרה משימה</span>
+                )
               ) : (
                 <button type="button" onClick={() => remove(i)} disabled={disabled} className="text-gray-400 hover:text-red-600 px-1" title="הסר">
                   ✕

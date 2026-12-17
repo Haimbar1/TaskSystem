@@ -9,6 +9,7 @@ import MeetingInfographic, { infographicPdfBase64 } from '../components/MeetingI
 import MoveMeetingDialog from '../components/MoveMeetingDialog.jsx';
 import MeetingTasksTracker from '../components/MeetingTasksTracker.jsx';
 import MeetingRecap from '../components/MeetingRecap.jsx';
+import TaskFormModal from '../components/TaskFormModal.jsx';
 import VoiceInput, { appendSpoken } from '../components/VoiceInput.jsx';
 import { useRecordingActive, openRecorder } from '../lib/activeRecording.js';
 
@@ -26,6 +27,8 @@ export default function MeetingDetailView() {
   // two tabs (Haim, 2026-12-17): the meeting itself, and "📋 מעקב משימות" — where its tasks stand
   const tab = sp.get('tab') === 'tasks' ? 'tasks' : 'details';
   const setTab = (t) => setSp((prev) => { const n = new URLSearchParams(prev); if (t === 'tasks') n.set('tab', 'tasks'); else n.delete('tab'); return n; }, { replace: true });
+  const [taskById, setTaskById] = useState({}); // the meeting's tasks, for the links on its points
+  const [openTask, setOpenTask] = useState(null);
   const [taskCount, setTaskCount] = useState(null); // { done, total } from the tracking tab
   const found = sp.get('q') || ''; // arrived from a search: the transcript opens with the words marked
   const navigate = useNavigate();
@@ -53,7 +56,10 @@ export default function MeetingDetailView() {
     if (!statuses.length) return;
     api
       .getTasks({ meeting: id, archived: 'include' })
-      .then((list) => setTaskCount({ done: list.filter((t) => statuses.find((s) => s.key === t.status)?.is_final).length, total: list.length }))
+      .then((list) => {
+        setTaskCount({ done: list.filter((t) => statuses.find((s) => s.key === t.status)?.is_final).length, total: list.length });
+        setTaskById(Object.fromEntries(list.map((t) => [t.id, t])));
+      })
       .catch(() => {});
   }, [id, statuses, refreshKey]);
 
@@ -313,7 +319,18 @@ export default function MeetingDetailView() {
               </div>
             )}
             <p className="text-xs text-gray-500 mb-2">שדות צהובים לא זוהו בהקלטה. אפשר להשלים כאן לפני יצירת המשימות.</p>
-            <ActionItemsEditor items={m.items} users={users} onChange={(items) => set({ items })} disabled={busy} />
+            <ActionItemsEditor
+              items={m.items}
+              users={users}
+              onChange={(items) => set({ items })}
+              disabled={busy}
+              tasks={taskById}
+              onOpenTask={(taskId) =>
+                taskById[taskId]
+                  ? setOpenTask(taskById[taskId])
+                  : api.getTasks({ id: taskId }).then((rows) => (rows[0] ? setOpenTask(rows[0]) : setError('המשימה לא נמצאה — אולי נמחקה'))).catch((e) => setError(e.message))
+              }
+            />
           </div>
         )}
 
@@ -371,6 +388,15 @@ export default function MeetingDetailView() {
             מחק את הפגישה
           </button>
         </div>
+
+        {openTask && (
+          <TaskFormModal
+            task={openTask}
+            onClose={() => setOpenTask(null)}
+            onSaved={() => bumpRefresh()}
+            onDeleted={() => { bumpRefresh(); api.getMeeting(id).then(load).catch(() => {}); }}
+          />
+        )}
 
         {moveOpen && (
           <MoveMeetingDialog

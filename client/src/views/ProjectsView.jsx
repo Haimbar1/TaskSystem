@@ -9,6 +9,12 @@ import PageFrame from '../components/PageFrame.jsx';
 
 const NO_STATION = 'ללא תחנה';
 
+// "2026-12-22" → "22.12.26"
+function formatDate(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
+  return m ? `${m[3]}.${m[2]}.${m[1].slice(2)}` : iso || '';
+}
+
 function textOn(hex) {
   if (!/^#[0-9a-f]{6}$/i.test(hex || '')) return '#fff';
   const n = parseInt(hex.slice(1), 16);
@@ -112,6 +118,19 @@ export default function ProjectsView() {
   const stations = data?.stations || {};
   const order = (s) => stations[s]?.order ?? 999;
   const colorOf = (s) => stations[s]?.color;
+  // the item details from the main board (server: DETAIL_FIELDS in services/mondayProjects.js)
+  const detailKeys = new Set((data?.detailFields || []).map((f) => f.key));
+  const has = (key) => detailKeys.has(key);
+  const detailColor = (key, label) => data?.detailColors?.[key]?.[label] || '';
+  const statusCell = (field, value, who) =>
+    value || who ? (
+      <span className="inline-flex flex-wrap items-center gap-1">
+        {value && <Pill label={value} color={detailColor(field, value) || '#e5e7eb'} />}
+        {who && <span className="text-xs text-gray-500">{who}</span>}
+      </span>
+    ) : (
+      <span className="text-xs text-gray-300">—</span>
+    );
 
   const projects = data?.projects || [];
   const emptyCount = projects.filter((p) => !p.items.length).length;
@@ -147,7 +166,7 @@ export default function ProjectsView() {
         disabled={loading}
         className={`rounded-lg px-3 py-1.5 text-sm ${scope === 'all' ? 'bg-gray-700 text-white' : 'text-gray-600 hover:bg-gray-100'}`}
       >
-        {scope === 'all' ? 'רק פעילים' : 'כולל סגורים'}
+        {scope === 'all' ? 'רק בעבודה' : 'כולל סגורים'}
       </button>
       <button onClick={() => load(true)} disabled={loading} title="רענון ממאנדיי" className="rounded-lg px-2 py-1.5 text-sm hover:bg-gray-100 disabled:opacity-50">
         🔄
@@ -161,7 +180,9 @@ export default function ProjectsView() {
   ) : null;
 
   const subtitle = data
-    ? `${data.board.name} · ${visible.length} פרויקטים · ${projects.reduce((n, p) => n + p.items.length, 0)} פריטים`
+    ? `${data.board.name} · ${visible.length} פרויקטים · ${projects.reduce((n, p) => n + p.items.length, 0)} פריטים${
+        data.currentGroups?.length ? ` · רק בעבודה (${data.currentGroups.join(', ')})` : ''
+      }`
     : 'הפרויקטים מלוח מאנדיי — הסטטוס של כל פרויקט והתחנה של כל פריט';
 
   return (
@@ -220,30 +241,71 @@ export default function ProjectsView() {
                       <span className="min-w-[140px] text-sm font-semibold text-gray-800">{p.name}</span>
                       {p.status && <Pill label={p.status} color={data.statusColors?.[p.status]} />}
                       {data.scope === 'all' && p.group && <span className="text-xs text-gray-400">{p.group}</span>}
+                      {p.manager && (
+                        <span className="text-xs text-gray-600">
+                          מנהל/ת: <Pill label={p.manager} color={detailColor('manager', p.manager)} />
+                        </span>
+                      )}
+                      {p.sd && <span className="text-xs text-gray-600">SD דד ליין: <b className="font-medium">{formatDate(p.sd)}</b></span>}
                       <span className="flex-1 text-left text-xs text-gray-400">
                         {p.items.length ? `${p.items.length} פריטים` : 'אין פריטים'}
                       </span>
                     </button>
                     {isOpen && (
                       <div className="border-t border-teal-100 bg-white px-3 pb-2">
-                        <table className="text-sm">
-                          <thead>
-                            <tr className="text-right text-xs text-gray-500">
-                              <th className="py-2 font-medium">פריט</th>
-                              <th className="py-2 font-medium">תחנה</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {items.map((it) => (
-                              <tr key={it.id} className="border-t border-gray-100">
-                                <td className="py-2 pl-10 text-gray-700">{it.name}</td>
-                                <td className="py-2">
-                                  <Pill label={it.station} color={it.station === NO_STATION ? '' : colorOf(it.station)} />
-                                </td>
+                        <div className="overflow-x-auto">
+                          <table className="text-sm">
+                            <thead>
+                              <tr className="whitespace-nowrap text-right text-xs text-gray-500">
+                                <th className="py-2 pl-6 font-medium">פריט</th>
+                                <th className="py-2 pl-4 font-medium">תחנה</th>
+                                {has('disassembly') && <th className="py-2 pl-4 font-medium">פירוק</th>}
+                                {has('carpentry') && <th className="py-2 pl-4 font-medium">נגרות</th>}
+                                {has('paint') && <th className="py-2 pl-4 font-medium">צבע</th>}
+                                {has('notes') && <th className="py-2 pl-4 font-medium">הערות</th>}
+                                {has('updated') && <th className="py-2 font-medium">עודכן</th>}
                               </tr>
-                            ))}
-                          </tbody>
-                        </table>
+                            </thead>
+                            <tbody>
+                              {items.map((it) => {
+                                const d = it.details || {};
+                                const stale = d.updated && Date.now() - new Date(d.updated).getTime() > 14 * 86400000;
+                                return (
+                                  <tr key={it.id} className="border-t border-gray-100 align-top">
+                                    <td className="py-2 pl-6 text-gray-700">{it.name}</td>
+                                    <td className="py-2 pl-4">
+                                      <Pill label={it.station} color={it.station === NO_STATION ? '' : colorOf(it.station)} />
+                                    </td>
+                                    {has('disassembly') && (
+                                      <td className="py-2 pl-4">
+                                        {statusCell('disassembly', d.disassembly, d.disassembler)}
+                                      </td>
+                                    )}
+                                    {has('carpentry') && (
+                                      <td className="py-2 pl-4">
+                                        {statusCell('carpentry', d.carpentry)}
+                                      </td>
+                                    )}
+                                    {has('paint') && (
+                                      <td className="py-2 pl-4">
+                                        {statusCell('paint', d.paint)}
+                                      </td>
+                                    )}
+                                    {has('notes') && (
+                                      <td className="max-w-xs py-2 pl-4 text-xs text-gray-600 whitespace-pre-line">{d.notes || ''}</td>
+                                    )}
+                                    {has('updated') && (
+                                      <td className={`whitespace-nowrap py-2 text-xs ${stale ? 'text-red-600' : 'text-gray-400'}`}
+                                        title={stale ? 'לא עודכן יותר משבועיים' : undefined}>
+                                        {d.updated ? formatDate(d.updated) : ''}
+                                      </td>
+                                    )}
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
                         <a href={p.url} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs text-teal-700 hover:underline">
                           פתח במאנדיי ↗
                         </a>

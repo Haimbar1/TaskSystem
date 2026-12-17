@@ -87,6 +87,104 @@ function parseSettings(raw) {
   }
 }
 
+// A mirror's linked columns, as [{ board_id, column_ids }]: settings_str keeps them as
+// { "<board id>": ["<column id>"] }, the API's parsed settings as a list.
+function linkedColumns(col) {
+  const dl = parseSettings(col?.settings_str).displayed_linked_columns;
+  if (Array.isArray(dl)) return dl.filter((x) => x?.board_id && x.column_ids?.length);
+  if (dl && typeof dl === 'object') return Object.entries(dl).map(([board_id, column_ids]) => ({ board_id, column_ids }));
+  return [];
+}
+
+function addLabels(target, settingsStr, withOrder = false) {
+  const s = parseSettings(settingsStr);
+  Object.entries(s.labels || {}).forEach(([idx, label]) => {
+    if (!label || target[label]) return;
+    const color = s.labels_colors?.[idx]?.color || '';
+    target[label] = withOrder ? { color, order: s.labels_positions_v2?.[idx] ?? 999 } : color;
+  });
+}
+
+// The labels (label → color) of a status column, or of the status columns a mirror shows.
+async function labelColors(token, col, withOrder = false) {
+  const out = {};
+  if (!col) return out;
+  if (col.type === 'status') {
+    addLabels(out, col.settings_str, withOrder);
+    return out;
+  }
+  if (col.type !== 'mirror') return out;
+  await Promise.all(
+    linkedColumns(col).map(async (l) => {
+      const d = await monday(token, `query ($b: [ID!], $c: [String!]) { boards(ids: $b) { columns(ids: $c) { settings_str } } }`, {
+        b: [String(l.board_id)],
+        c: l.column_ids.map(String),
+      }).catch(() => null);
+      for (const c of d?.boards?.[0]?.columns || []) addLabels(out, c.settings_str, withOrder);
+    })
+  );
+  return out;
+}
+
+// Each item's details for the project progress meeting (Haim, 2026-12-17), from its row on the
+// main board (the subitem's "פריט" link), found there by column title. A title that matches
+// several columns takes the plain one over a mirror (e.g. "מפרק").
+export const DETAIL_FIELDS = [
+  { key: 'manager', title: 'מנהל פרויקט' },
+  { key: 'disassembler', title: 'מפרק' },
+  { key: 'disassembly', title: 'סטטוס פירוק' },
+  { key: 'carpentry', title: 'סטטוס נגרות' },
+  { key: 'paint', title: 'סטטוס צבע' },
+  { key: 'sd', title: 'SD דד ליין' },
+  { key: 'notes', title: 'הערות' },
+  { key: 'updated', title: 'עדכון אחרון' },
+];
+
+async function detailsLayout(token, mainBoardId) {
+  const d = await monday(token, `query ($b: [ID!]) { boards(ids: $b) { columns { id title type settings_str } } }`, { b: [String(mainBoardId)] });
+  const cols = d?.boards?.[0]?.columns || [];
+  const fields = [];
+  for (const f of DETAIL_FIELDS) {
+    const matches = cols.filter((c) => c.title.trim() === f.title);
+    const col = matches.find((c) => c.type !== 'mirror') || matches[0];
+    if (col) fields.push({ ...f, colId: col.id, type: col.type, col });
+  }
+  const colors = {};
+  await Promise.all(fields.map(async (f) => (colors[f.key] = await labelColors(token, f.col))));
+  return { fields: fields.map(({ col, ...f }) => f), colors };
+}
+
+function valueText(cv, type) {
+  let t = (cv?.display_value ?? cv?.text ?? '').trim();
+  if (type === 'last_updated') t = t.slice(0, 10); // "2026-12-16 08:23:43 UTC" → the date
+  return t === '--' || t === '-' ? '' : t;
+}
+
+// main board item id → { key: text }
+async function fetchDetails(token, layout, ids) {
+  const out = {};
+  if (!layout.fields.length) return out;
+  const colIds = layout.fields.map((f) => JSON.stringify(f.colId)).join(', ');
+  const chunks = [];
+  for (let i = 0; i < ids.length; i += 100) chunks.push(ids.slice(i, i + 100));
+  for (const chunk of chunks) {
+    const d = await monday(
+      token,
+      `query ($ids: [ID!]) { items(ids: $ids, limit: 100) { id column_values(ids: [${colIds}]) { id text ... on MirrorValue { display_value } } } }`,
+      { ids: chunk }
+    );
+    for (const it of d?.items || []) {
+      const row = {};
+      for (const f of layout.fields) {
+        const v = valueText(it.column_values.find((c) => c.id === f.colId), f.type);
+        if (v) row[f.key] = v;
+      }
+      out[it.id] = row;
+    }
+  }
+  return out;
+}
+
 // Which columns hold the project status and the station, and the station labels' colors and order
 // (from the station column on the board the mirror reads).
 async function boardLayout(token, boardId) {
@@ -111,29 +209,19 @@ async function boardLayout(token, boardId) {
   const subCol = board.columns.find((c) => c.type === 'subtasks');
   const subBoardId = parseSettings(subCol?.settings_str).boardIds?.[0];
   let stationCol = null;
+  let linkCol = null;
+  let mainBoardId = null;
   const stations = {};
   if (subBoardId) {
     const sd = await monday(token, `query ($b: [ID!]) { boards(ids: $b) { columns { id title type settings_str } } }`, { b: [subBoardId] });
     const cols = sd?.boards?.[0]?.columns || [];
     stationCol = cols.find((c) => c.title.trim() === 'תחנה') || cols.find((c) => c.title.includes('תחנה')) || null;
     // The station's labels: on the column itself (status) or on the column it mirrors.
-    let labelsCol = stationCol?.type === 'status' ? stationCol : null;
-    // settings_str keeps it as { "<board id>": ["<column id>"] } (the API's settings: [{ board_id, column_ids }])
-    const dl = parseSettings(stationCol?.settings_str).displayed_linked_columns;
-    const linked = Array.isArray(dl)
-      ? dl[0]
-      : dl && Object.keys(dl).length ? { board_id: Object.keys(dl)[0], column_ids: Object.values(dl)[0] } : null;
-    if (!labelsCol && linked?.board_id && linked.column_ids?.[0]) {
-      const ld = await monday(token, `query ($b: [ID!], $c: [String!]) { boards(ids: $b) { columns(ids: $c) { settings_str } } }`, {
-        b: [String(linked.board_id)],
-        c: [linked.column_ids[0]],
-      }).catch(() => null);
-      labelsCol = ld?.boards?.[0]?.columns?.[0] || null;
-    }
-    const s = parseSettings(labelsCol?.settings_str);
-    Object.entries(s.labels || {}).forEach(([idx, label]) => {
-      stations[label] = { color: s.labels_colors?.[idx]?.color || '', order: s.labels_positions_v2?.[idx] ?? 999 };
-    });
+    Object.assign(stations, await labelColors(token, stationCol, true));
+    // The link from each item (subitem) to its row on the main board.
+    const rels = cols.filter((c) => c.type === 'board_relation');
+    linkCol = rels.find((c) => c.title.trim() === 'פריט') || rels[0] || null;
+    mainBoardId = parseSettings(linkCol?.settings_str).boardIds?.[0] || null;
   }
   return {
     boardName: board.name,
@@ -141,7 +229,43 @@ async function boardLayout(token, boardId) {
     statusColors,
     stationColId: stationCol?.id || null,
     stations,
+    linkColId: linkCol?.id || null,
+    mainBoardId,
   };
+}
+
+// The projects in work right now, as the onboarding app sees them: the rows of the main board
+// (the one each item links to) in its open groups — every group but "תם ונשלם", "פרויקט סגור"
+// and "השהיה/בוטל". Returns their item ids and their "פרויקט" names.
+const CLOSED_GROUP = /תם ונשלם|סגור|השהיה|בוטל|ארכיון/;
+async function currentOnMain(token, mainBoardId) {
+  const d = await monday(
+    token,
+    `query ($b: [ID!]) { boards(ids: $b) { groups { id title } columns { id title type } } }`,
+    { b: [mainBoardId] }
+  );
+  const board = d?.boards?.[0];
+  const open = (board?.groups || []).filter((g) => !CLOSED_GROUP.test(g.title));
+  if (!open.length) return null;
+  const nameCol = (board.columns || []).find((c) => c.type === 'text' && c.title.trim() === 'פרויקט');
+  const rule = `query_params: { rules: [{ column_id: "group", compare_value: [${open.map((g) => JSON.stringify(g.id)).join(', ')}], operator: any_of }] }`;
+  const fields = `id ${nameCol ? `column_values(ids: [${JSON.stringify(nameCol.id)}]) { text }` : ''}`;
+  const ids = new Set();
+  const names = new Set();
+  const take = (items) => (items || []).forEach((it) => {
+    ids.add(String(it.id));
+    const n = it.column_values?.[0]?.text?.trim();
+    if (n) names.add(n);
+  });
+  let r = await monday(token, `query ($b: [ID!]) { boards(ids: $b) { items_page(limit: 500, ${rule}) { cursor items { ${fields} } } } }`, { b: [mainBoardId] });
+  let page = r?.boards?.[0]?.items_page;
+  take(page?.items);
+  for (let n = 1; page?.cursor && n < 10; n++) {
+    r = await monday(token, `query ($c: String!) { next_items_page(limit: 500, cursor: $c) { cursor items { ${fields} } } }`, { c: page.cursor });
+    page = r?.next_items_page;
+    take(page?.items);
+  }
+  return { ids, names, groups: open.map((g) => g.title) };
 }
 
 const cache = new Map(); // tenantId → { at, key, data }
@@ -169,14 +293,14 @@ export async function listProjects(tenantId, { scope = 'active', fresh = false }
     : '';
 
   const statusIds = layout.statusColId ? `"${layout.statusColId}"` : '';
-  const stationIds = layout.stationColId ? `"${layout.stationColId}"` : '';
+  const stationIds = [layout.stationColId, layout.linkColId].filter(Boolean).map((id) => `"${id}"`).join(', ');
   const fields = `
     id name
     group { id title }
     column_values(ids: [${statusIds}]) { id text }
     subitems {
       id name
-      column_values(ids: [${stationIds}]) { id text ... on MirrorValue { display_value } }
+      column_values(ids: [${stationIds}]) { id text ... on MirrorValue { display_value } ... on BoardRelationValue { linked_item_ids } }
     }`;
 
   const items = [];
@@ -189,26 +313,74 @@ export async function listProjects(tenantId, { scope = 'active', fresh = false }
     items.push(...(page?.items || []));
   }
 
-  const projects = items.map((it) => {
+  // Each item's row on the main board → its details (manager, production statuses, notes…)
+  const linkOf = (sub) => sub.column_values?.find((c) => c.id === layout.linkColId)?.linked_item_ids?.[0] || null;
+  const mainIds = [...new Set(items.flatMap((it) => (it.subitems || []).map(linkOf)).filter(Boolean))];
+  let details = { fields: [], colors: {} };
+  let byMain = {};
+  if (layout.mainBoardId && mainIds.length) {
+    try {
+      details = await detailsLayout(token, layout.mainBoardId);
+      byMain = await fetchDetails(token, details, mainIds);
+    } catch (err) {
+      // the list still shows without them
+      console.warn('[projects] item details failed:', err?.message);
+    }
+  }
+  // the most common value among a project's items (its manager, its SD deadline)
+  const common = (list) => {
+    const n = {};
+    list.filter(Boolean).forEach((v) => (n[v] = (n[v] || 0) + 1));
+    return Object.entries(n).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+  };
+
+  // Only the projects in work now: one of its items is on an open group of the main board,
+  // or its name is a project name there (as in the onboarding app).
+  let current = null;
+  if (scope === 'active' && layout.mainBoardId) {
+    try {
+      current = await currentOnMain(token, layout.mainBoardId);
+    } catch (err) {
+      console.warn('[projects] current filter failed:', err?.message);
+    }
+  }
+  const isCurrent = (it) => !current
+    || current.names.has(it.name.trim())
+    || (it.subitems || []).some((sub) => current.ids.has(String(linkOf(sub))));
+
+  const projects = items.filter(isCurrent).map((it) => {
     const status = (it.column_values?.[0]?.text || '').trim();
+    const projItems = (it.subitems || []).map((sub) => {
+      const cv = sub.column_values?.find((c) => c.id === layout.stationColId) || {};
+      return {
+        id: sub.id,
+        name: sub.name,
+        station: (cv.display_value ?? cv.text ?? '').trim() || NO_STATION,
+        details: byMain[linkOf(sub)] || {},
+      };
+    });
     return {
       id: it.id,
       name: it.name,
       group: it.group?.title || '',
       status: status === '--' ? '' : status,
       url: `https://monday.com/boards/${boardId}/pulses/${it.id}`,
-      items: (it.subitems || []).map((s) => {
-        const cv = s.column_values?.[0] || {};
-        return { id: s.id, name: s.name, station: (cv.display_value ?? cv.text ?? '').trim() || NO_STATION };
-      }),
+      manager: common(projItems.map((x) => x.details.manager)),
+      sd: common(projItems.map((x) => x.details.sd)),
+      items: projItems,
     };
   });
 
   const data = {
     board: { id: boardId, name: layout.boardName, url: `https://monday.com/boards/${boardId}` },
-    scope: groupRule ? 'active' : 'all',
+    scope: groupRule || current ? 'active' : 'all',
+    // the main board's groups that count as "in work" (shown in the subtitle)
+    currentGroups: current?.groups || [],
     stations: layout.stations,
     statusColors: layout.statusColors,
+    // which details there are (key, title) and their labels' colors (key → label → color)
+    detailFields: details.fields.map(({ key, title }) => ({ key, title })),
+    detailColors: details.colors,
     projects,
   };
   cache.set(String(tenantId), { at: Date.now(), key, data });

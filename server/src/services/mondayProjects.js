@@ -178,7 +178,27 @@ async function labelColors(token, col, withOrder = false) {
 export const DETAIL_FIELDS = [
   { key: 'notes', title: 'הערות' },
   { key: 'updated', title: 'עדכון אחרון' },
+  { key: 'code', title: 'אדריכלי' }, // the item's number in the plans, e.g. "נג-2" (often empty)
 ];
+
+// The item's number (Haim, 2026-12-17): the items are sorted by it and it is shown first —
+// "ארון בגדים   נג-8" → "נג-8 ארון בגדים". From the main board's "אדריכלי" field when it is
+// filled, else the last word of the name when it has a digit ("ספרייה פרוזדור 7" → "7").
+// A code written twice at the end ("נג-11 נג-11") is dropped twice.
+const hasDigit = (w) => /\d/.test(w || '');
+export function splitItemNumber(name, field = '') {
+  let title = String(name || '').trim();
+  let code = String(field || '').trim();
+  const words = title.split(/\s+/);
+  if (!code && words.length > 1 && hasDigit(words[words.length - 1])) code = words[words.length - 1];
+  if (code) {
+    while (words.length > 1 && words[words.length - 1] === code) words.pop();
+    title = words.join(' ');
+  }
+  // numbers in it, for sorting: "נג-6.1" → [6, 1], "J-06D" → [6]
+  const key = code ? (code.match(/\d+/g) || []).map(Number) : [];
+  return { number: code, title, sortKey: key };
+}
 
 async function detailsLayout(token, mainBoardId) {
   const d = await monday(token, `query ($b: [ID!]) { boards(ids: $b) { columns { id title type settings_str } } }`, { b: [String(mainBoardId)] });
@@ -385,12 +405,17 @@ export async function listProjects(tenantId, { scope = 'active', fresh = false }
     const status = (it.column_values?.[0]?.text || '').trim();
     const projItems = (it.subitems || []).map((sub) => {
       const cv = sub.column_values?.find((c) => c.id === layout.stationColId) || {};
+      const details = byMain[linkOf(sub)] || {};
+      const num = splitItemNumber(sub.name, details.code);
       return {
         id: sub.id,
         name: sub.name,
+        number: num.number,
+        title: num.title,
+        sortKey: num.sortKey,
         station: (cv.display_value ?? cv.text ?? '').trim() || NO_STATION,
         mainId: linkOf(sub) ? String(linkOf(sub)) : null, // its row on the main board (where its notes are saved)
-        details: byMain[linkOf(sub)] || {},
+        details,
       };
     });
     return {

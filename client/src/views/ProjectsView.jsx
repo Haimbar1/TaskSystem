@@ -17,6 +17,18 @@ function formatDate(iso) {
   return m ? `${m[3]}.${m[2]}.${m[1].slice(2)}` : iso || '';
 }
 
+// By the item's number (server: splitItemNumber) — 1, 2, … 10, "6.1" after 6 — items without one last.
+function byNumber(a, b) {
+  const x = a.sortKey || [];
+  const y = b.sortKey || [];
+  if (!x.length !== !y.length) return x.length ? -1 : 1;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] ?? -1) - (y[i] ?? -1);
+    if (d) return d;
+  }
+  return (a.number || '').localeCompare(b.number || '', 'he') || (a.title || a.name).localeCompare(b.title || b.name, 'he');
+}
+
 function textOn(hex) {
   if (!/^#[0-9a-f]{6}$/i.test(hex || '')) return '#fff';
   const n = parseInt(hex.slice(1), 16);
@@ -190,7 +202,6 @@ export default function ProjectsView() {
   }, [settings?.board_id, scope]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const stations = data?.stations || {};
-  const order = (s) => stations[s]?.order ?? 999;
   const colorOf = (s) => stations[s]?.color;
   // the item details from the main board (server: DETAIL_FIELDS in services/mondayProjects.js)
   const detailKeys = new Set((data?.detailFields || []).map((f) => f.key));
@@ -303,7 +314,7 @@ export default function ProjectsView() {
             <div className="space-y-1.5">
               {visible.map((p) => {
                 const isOpen = open.has(p.id);
-                const items = [...p.items].sort((a, b) => order(a.station) - order(b.station) || a.name.localeCompare(b.name, 'he'));
+                const items = [...p.items].sort(byNumber);
                 return (
                   <div key={p.id} className={`overflow-hidden rounded-lg border ${isOpen ? 'border-teal-300' : 'border-gray-200'}`}>
                     <button
@@ -337,7 +348,10 @@ export default function ProjectsView() {
                                 const stale = d.updated && Date.now() - new Date(d.updated).getTime() > 14 * 86400000;
                                 return (
                                   <tr key={it.id} className="border-t border-gray-100 align-top">
-                                    <td className="py-2 pl-6 text-gray-700">{it.name}</td>
+                                    <td className="py-2 pl-6 text-gray-700">
+                                      {it.number && <b className="ml-1.5 font-semibold text-gray-900">{it.number}</b>}
+                                      {it.title ?? it.name}
+                                    </td>
                                     <td className="py-2 pl-4">
                                       <Pill label={it.station} color={it.station === NO_STATION ? '' : colorOf(it.station)} />
                                     </td>

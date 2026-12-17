@@ -118,7 +118,11 @@ async function boardLayout(token, boardId) {
     stationCol = cols.find((c) => c.title.trim() === 'תחנה') || cols.find((c) => c.title.includes('תחנה')) || null;
     // The station's labels: on the column itself (status) or on the column it mirrors.
     let labelsCol = stationCol?.type === 'status' ? stationCol : null;
-    const linked = parseSettings(stationCol?.settings_str).displayed_linked_columns?.[0];
+    // settings_str keeps it as { "<board id>": ["<column id>"] } (the API's settings: [{ board_id, column_ids }])
+    const dl = parseSettings(stationCol?.settings_str).displayed_linked_columns;
+    const linked = Array.isArray(dl)
+      ? dl[0]
+      : dl && Object.keys(dl).length ? { board_id: Object.keys(dl)[0], column_ids: Object.values(dl)[0] } : null;
     if (!labelsCol && linked?.board_id && linked.column_ids?.[0]) {
       const ld = await monday(token, `query ($b: [ID!], $c: [String!]) { boards(ids: $b) { columns(ids: $c) { settings_str } } }`, {
         b: [String(linked.board_id)],

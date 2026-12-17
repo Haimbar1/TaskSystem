@@ -256,17 +256,17 @@ export default function ProjectsView() {
                     </button>
                     {isOpen && (
                       <div className="border-t border-teal-100 bg-white px-3 pb-2">
-                        <table className="w-full text-sm">
+                        <table className="text-sm">
                           <thead>
                             <tr className="text-right text-xs text-gray-500">
                               <th className="py-2 font-medium">פריט</th>
-                              <th className="w-44 py-2 font-medium">תחנה</th>
+                              <th className="py-2 font-medium">תחנה</th>
                             </tr>
                           </thead>
                           <tbody>
                             {items.map((it) => (
                               <tr key={it.id} className="border-t border-gray-100">
-                                <td className="py-2 pl-3 text-gray-700">{it.name}</td>
+                                <td className="py-2 pl-10 text-gray-700">{it.name}</td>
                                 <td className="py-2">
                                   <Pill label={it.station} color={it.station === NO_STATION ? '' : colorOf(it.station)} />
                                 </td>

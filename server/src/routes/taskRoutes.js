@@ -48,14 +48,14 @@ function sameValue(stored, sent) {
   return norm(stored) === norm(sent);
 }
 
-// GET /api/tasks?status=new&assignee=<userId>&creator=<userId>&mine=<userId>&sort=due_date&dir=asc&archived=include
+// GET /api/tasks?status=new&assignee=<userId>&creator=<userId>&mine=<userId>&meeting=<meetingId>&sort=due_date&dir=asc&archived=include
 // - creator: only the tasks that person opened (created_by)
 // - mine: the tasks that person opened OR is responsible for
 // Archived tasks (services/taskArchive.js) only with archived=include, or when asked for by id.
 // TODO: per-column filtering beyond status/assignee (the table view needs it
 // on every column per the spec) — extend the WHERE-building below.
 router.get('/', async (req, res) => {
-  const { id, status, assignee, creator, mine, q, date_field, from, to, archived, sort = 'created_at', dir = 'desc' } = req.query;
+  const { id, status, assignee, creator, mine, meeting, q, date_field, from, to, archived, sort = 'created_at', dir = 'desc' } = req.query;
   await autoArchive(req.tenantId);
   const sortDir = dir === 'asc' ? 'ASC' : 'DESC';
 
@@ -88,6 +88,11 @@ router.get('/', async (req, res) => {
   if (isUuid(creator)) {
     params.push(creator);
     where += ` AND t.created_by = $${params.length}`;
+  }
+  // The tasks made from a meeting's points ("📋 מעקב משימות" in the meeting, views/MeetingDetailView.jsx).
+  if (isUuid(meeting)) {
+    params.push(meeting);
+    where += ` AND t.id IN (SELECT task_id FROM meeting_action_items WHERE meeting_id = $${params.length} AND task_id IS NOT NULL)`;
   }
   if (isUuid(mine)) {
     params.push(mine);

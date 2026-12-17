@@ -199,8 +199,25 @@ export default function MeetingsView() {
               </div>
               {m.snippet && <div className="text-xs text-gray-600 mt-1 max-w-xl">…{m.snippet}…</div>}
             </div>
-            <div className="text-xs text-gray-600 flex gap-3">
-              <span>{m.tasks}/{m.items} משימות נוצרו</span>
+            <div className="text-xs text-gray-600 flex flex-wrap items-center gap-3">
+              {/* where the meeting's tasks stand ("📋 מעקב משימות" in the meeting) */}
+              {m.tasks > 0 ? (
+                <span
+                  className="flex items-center gap-1.5"
+                  title={`${m.tasks_done} מתוך ${m.tasks} משימות בוצעו${m.tasks_overdue ? ` · ${m.tasks_overdue} באיחור` : ''}`}
+                >
+                  <span className="w-16 h-2 bg-gray-200 rounded-full overflow-hidden flex">
+                    <span className="h-full bg-emerald-500" style={{ width: `${(m.tasks_done / m.tasks) * 100}%` }} />
+                    {m.tasks_overdue > 0 && <span className="h-full bg-red-400" style={{ width: `${(m.tasks_overdue / m.tasks) * 100}%` }} />}
+                  </span>
+                  <span className={m.tasks_done === m.tasks ? 'text-emerald-700 font-medium' : ''}>
+                    {m.tasks_done}/{m.tasks} בוצעו
+                  </span>
+                  {m.tasks_overdue > 0 && <span className="text-red-700">· {m.tasks_overdue} באיחור</span>}
+                </span>
+              ) : (
+                <span>{m.items ? `${m.items} נקודות, עוד לא נוצרו משימות` : 'אין משימות'}</span>
+              )}
               <span className={m.summary_sent_at ? 'text-emerald-700' : 'text-gray-400'}>{m.summary_sent_at ? '✓ נשלח בוואטסאפ' : 'לא נשלח'}</span>
             </div>
           </Link>

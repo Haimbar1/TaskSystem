@@ -5,6 +5,7 @@ import { recordMessage } from './whatsappLog.js';
 import { inSendWindowFor, nextSendTime, formatSendTime } from './sendWindow.js';
 import { getMeetingTemplate } from './whatsappTemplates.js';
 import { messageLink, defaultMessageLink } from './messageLink.js';
+import { getStatuses, finalKeys } from './taskStatuses.js';
 
 // Same as migrations/012_meetings.sql (keep in sync), inlined so a serverless deploy creates the
 // tables on first use.
@@ -137,21 +138,27 @@ export async function getMeeting(tenantId, id) {
 export async function listMeetings(tenantId, q = '') {
   await ensureMeetingTables();
   const term = String(q || '').trim().slice(0, 100);
-  const params = [tenantId];
+  // $2: the business's ending statuses, for the tracking counts (done / overdue tasks of each meeting)
+  const params = [tenantId, finalKeys(await getStatuses(tenantId))];
   let where = '';
   let snippet = "''::text AS snippet";
   if (term) {
     params.push(`%${term.replace(/[\\%_]/g, (c) => '\\' + c)}%`, term);
-    where = ' AND (m.title ILIKE $2 OR m.summary ILIKE $2 OR m.transcript ILIKE $2)';
-    snippet = `(SELECT CASE WHEN position(lower($3) in lower(src)) > 0
-                  THEN substr(src, greatest(position(lower($3) in lower(src)) - 60, 1), 160) ELSE '' END
-                FROM (SELECT CASE WHEN m.transcript ILIKE $2 THEN m.transcript ELSE m.summary END AS src) s) AS snippet`;
+    where = ' AND (m.title ILIKE $3 OR m.summary ILIKE $3 OR m.transcript ILIKE $3)';
+    snippet = `(SELECT CASE WHEN position(lower($4) in lower(src)) > 0
+                  THEN substr(src, greatest(position(lower($4) in lower(src)) - 60, 1), 160) ELSE '' END
+                FROM (SELECT CASE WHEN m.transcript ILIKE $3 THEN m.transcript ELSE m.summary END AS src) s) AS snippet`;
   }
   const { rows } = await pool.query(
     `SELECT m.id, m.title, m.created_at, m.started_at, COALESCE(m.started_at, m.created_at) AS held_at, m.summary_sent_at, ${snippet},
             (SELECT count(*) FROM meeting_participants p WHERE p.meeting_id = m.id)::int AS participants,
             (SELECT count(*) FROM meeting_action_items i WHERE i.meeting_id = m.id)::int AS items,
-            (SELECT count(*) FROM meeting_action_items i WHERE i.meeting_id = m.id AND i.task_id IS NOT NULL)::int AS tasks
+            (SELECT count(*) FROM meeting_action_items i WHERE i.meeting_id = m.id AND i.task_id IS NOT NULL)::int AS tasks,
+            (SELECT count(*) FROM meeting_action_items i JOIN tasks t ON t.id = i.task_id
+              WHERE i.meeting_id = m.id AND t.status = ANY($2::text[]))::int AS tasks_done,
+            (SELECT count(*) FROM meeting_action_items i JOIN tasks t ON t.id = i.task_id
+              WHERE i.meeting_id = m.id AND NOT (t.status = ANY($2::text[])) AND t.status <> 'paused'
+                AND t.due_date < (now() AT TIME ZONE 'Asia/Jerusalem')::date)::int AS tasks_overdue
        FROM meetings m WHERE m.tenant_id = $1${where} ORDER BY COALESCE(m.started_at, m.created_at) DESC LIMIT 200`,
     params
   );

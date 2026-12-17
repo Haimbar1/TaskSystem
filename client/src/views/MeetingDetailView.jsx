@@ -7,6 +7,7 @@ import TranscriptPanel from '../components/TranscriptPanel.jsx';
 import ActionItemsEditor from '../components/ActionItemsEditor.jsx';
 import MeetingInfographic, { infographicPdfBase64 } from '../components/MeetingInfographic.jsx';
 import MoveMeetingDialog from '../components/MoveMeetingDialog.jsx';
+import MeetingTasksTracker from '../components/MeetingTasksTracker.jsx';
 import VoiceInput, { appendSpoken } from '../components/VoiceInput.jsx';
 import { useRecordingActive, openRecorder } from '../lib/activeRecording.js';
 
@@ -20,7 +21,11 @@ const toLocalInput = (v) => {
 
 export default function MeetingDetailView() {
   const { id } = useParams();
-  const [sp] = useSearchParams();
+  const [sp, setSp] = useSearchParams();
+  // two tabs (Haim, 2026-12-17): the meeting itself, and "📋 מעקב משימות" — where its tasks stand
+  const tab = sp.get('tab') === 'tasks' ? 'tasks' : 'details';
+  const setTab = (t) => setSp((prev) => { const n = new URLSearchParams(prev); if (t === 'tasks') n.set('tab', 'tasks'); else n.delete('tab'); return n; }, { replace: true });
+  const [taskCount, setTaskCount] = useState(null); // { done, total } from the tracking tab
   const found = sp.get('q') || ''; // arrived from a search: the transcript opens with the words marked
   const navigate = useNavigate();
   const { bumpRefresh, user } = useAppContext();
@@ -114,6 +119,7 @@ export default function MeetingDetailView() {
   if (!m) return null;
   const guests = m.participants.filter((p) => !p.user_id);
   const pending = m.items.filter((i) => !i.task_id && !i.skip && i.title.trim());
+  const tasksMade = m.items.filter((i) => i.task_id).length;
 
   // the unchecked points stay in the meeting but don't become tasks (saving gives them new ids: matched by title)
   const createTasks = () =>
@@ -124,7 +130,8 @@ export default function MeetingDetailView() {
       const r = await api.createTasksFromItems({ meeting_id: id, items: cur.items.filter((i) => !i.task_id && !skipped.has(i.title.trim())) });
       bumpRefresh();
       load(await api.getMeeting(id));
-      setMsg(`נוצרו ${r.created} משימות${r.failed.length ? `, ${r.failed.length} נכשלו` : ''}`);
+      setTaskCount(null);
+      setMsg(`נוצרו ${r.created} משימות${r.failed.length ? `, ${r.failed.length} נכשלו` : ''} · המעקב אחריהן בלשונית "📋 מעקב משימות"`);
     });
 
   return (
@@ -148,7 +155,7 @@ export default function MeetingDetailView() {
         </div>
       }
     >
-      <div className="space-y-5 max-w-3xl">
+      <div className={`space-y-5 ${tab === 'tasks' ? '' : 'max-w-3xl'}`}>
         {/* fixed to the screen (not sticky: the page frame clips overflow), so it is seen wherever the page is scrolled */}
         <div className="fixed bottom-4 left-4 z-40">
           <span
@@ -169,6 +176,41 @@ export default function MeetingDetailView() {
         </div>
         {error && <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded p-2">{error}</div>}
         {msg && <div className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded p-2">{msg}</div>}
+
+        <div className="flex gap-1 border-b" role="tablist">
+          {[
+            ['details', '📝 הפגישה'],
+            ['tasks', `📋 מעקב משימות${(taskCount?.total ?? tasksMade) ? ` (${taskCount ? `${taskCount.done}/${taskCount.total}` : tasksMade})` : ''}`],
+          ].map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={tab === key}
+              onClick={() => setTab(key)}
+              className={`px-4 py-2 -mb-px text-sm font-medium border-b-2 ${
+                tab === key ? 'border-teal-600 text-teal-800' : 'border-transparent text-gray-500 hover:text-gray-800'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {tab === 'tasks' ? (
+          <MeetingTasksTracker
+            meetingId={id}
+            meetingTitle={m.title}
+            items={m.items}
+            users={users}
+            onCount={(done, total) => setTaskCount({ done, total })}
+            onGoToItems={() => {
+              setTab('details');
+              setTimeout(() => document.getElementById('meeting-items')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+            }}
+          />
+        ) : (
+        <>
 
         <label className="block text-sm">
           <span className="text-gray-700">כותרת</span>
@@ -240,7 +282,7 @@ export default function MeetingDetailView() {
             + הוסף משימה מהישיבה (לא זוהו משימות בהקלטה)
           </button>
         ) : (
-          <div className="text-sm">
+          <div className="text-sm" id="meeting-items">
             <div className="text-gray-700 mb-1">נקודות לביצוע ומעקב</div>
             {pending.length > 0 && (
               <div className="mb-2 rounded-lg border border-emerald-300 bg-emerald-50 p-3">
@@ -334,6 +376,8 @@ export default function MeetingDetailView() {
         )}
 
         <TranscriptPanel meeting={m} initialQuery={found} onFormatted={(f) => setM((prev) => ({ ...prev, transcript_formatted: f }))} setMsg={setMsg} />
+        </>
+        )}
       </div>
     </PageFrame>
   );

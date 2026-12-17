@@ -36,3 +36,5 @@ CREATE TABLE IF NOT EXISTS meeting_audio_chunks (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (upload_id, idx)
 );
+-- the AI recap shown at the top of the meeting (Haim, 2026-12-17)
+ALTER TABLE meetings ADD COLUMN IF NOT EXISTS recap JSONB;

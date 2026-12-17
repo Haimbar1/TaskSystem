@@ -353,6 +353,42 @@ export async function makeInfographic(tenantId, summary, title = '') {
   }
 }
 
+// The recap at the top of a meeting (Haim, 2026-12-17: "when I open a meeting I don't remember a thing"):
+// what it was about, its main points and what was decided — short, from the summary (or, without one,
+// the transcript). Participants are not asked for: the meeting's own list is shown.
+export async function makeRecap(tenantId, { title = '', summary = '', transcript = '' }) {
+  const key = await getVaultSecret(tenantId, 'ANTHROPIC_API_KEY', { accept: (k) => k.startsWith('sk-ant-') });
+  if (!key) throw new MissingKeyError('חסר מפתח ANTHROPIC_API_KEY בפורטל (מזהים וחיבורים) לתקציר');
+  const source = summary.trim() ? `סיכום הישיבה:\n${summary}` : `תמלול הישיבה:\n${transcript.slice(0, 60000)}`;
+  const system = [
+    'אתה מקבל סיכום או תמלול של ישיבה (בעברית). כתוב תקציר קצר מאוד למי שפותח את הישיבה אחרי כמה ימים ולא זוכר כלום ממנה.',
+    'החזר JSON בלבד, בלי טקסט נוסף, במבנה: {"topic": string, "points": [string], "decisions": [string]}',
+    'topic: משפט אחד, עד 20 מילים — על מה הייתה הישיבה ולמה התכנסו.',
+    'points: 3 עד 5 נקודות — העיקר שנאמר, כל נקודה משפט קצר אחד (עד 18 מילים), בעברית פשוטה.',
+    'decisions: ההחלטות שהתקבלו (0 עד 4), כל אחת משפט קצר. אם לא התקבלו החלטות — מערך ריק.',
+    'בלי markdown, בלי כוכביות, בלי נקודונים בתחילת הטקסט. אל תמציא דבר שלא נאמר.',
+  ].join('\n');
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({ model: SUMMARY_MODEL, max_tokens: 1000, system, messages: [{ role: 'user', content: `${title ? `כותרת: ${title}\n` : ''}${source}` }] }),
+    signal: AbortSignal.timeout(90000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`יצירת התקציר נכשלה: ${data?.error?.message || res.status}`);
+  const text = (data.content || []).map((c) => c.text || '').join('');
+  const str = (v, max) => String(v || '').replace(/^[\s•*\-–]+/, '').trim().slice(0, max);
+  const list = (v, n, max) => (Array.isArray(v) ? v.map((x) => str(x, max)).filter(Boolean).slice(0, n) : []);
+  try {
+    const raw = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+    const out = { topic: str(raw.topic, 300), points: list(raw.points, 5, 250), decisions: list(raw.decisions, 4, 250) };
+    if (!out.topic && !out.points.length) throw new Error('empty');
+    return out;
+  } catch {
+    throw new Error('התקציר חזר בפורמט לא תקין, נסו שוב');
+  }
+}
+
 // Matches a spoken name to exactly one user ({id, name}); null when none or more than one match.
 export function matchUser(name, users) {
   if (!name) return null;

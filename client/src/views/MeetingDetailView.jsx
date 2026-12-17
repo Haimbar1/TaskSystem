@@ -8,6 +8,7 @@ import ActionItemsEditor from '../components/ActionItemsEditor.jsx';
 import MeetingInfographic, { infographicPdfBase64 } from '../components/MeetingInfographic.jsx';
 import MoveMeetingDialog from '../components/MoveMeetingDialog.jsx';
 import MeetingTasksTracker from '../components/MeetingTasksTracker.jsx';
+import MeetingRecap from '../components/MeetingRecap.jsx';
 import VoiceInput, { appendSpoken } from '../components/VoiceInput.jsx';
 import { useRecordingActive, openRecorder } from '../lib/activeRecording.js';
 
@@ -28,7 +29,7 @@ export default function MeetingDetailView() {
   const [taskCount, setTaskCount] = useState(null); // { done, total } from the tracking tab
   const found = sp.get('q') || ''; // arrived from a search: the transcript opens with the words marked
   const navigate = useNavigate();
-  const { bumpRefresh, user } = useAppContext();
+  const { bumpRefresh, user, statuses, refreshKey } = useAppContext();
   const [moveOpen, setMoveOpen] = useState(false);
   const recActive = useRecordingActive();
   const [m, setM] = useState(null);
@@ -47,6 +48,14 @@ export default function MeetingDetailView() {
     api.getMeeting(id).then(load).catch((e) => setError(e.message));
     api.getUsers().then(setUsers).catch(() => {});
   }, [id]);
+  // how far the meeting's tasks got, for the recap and the tab's label (before the tab is opened)
+  useEffect(() => {
+    if (!statuses.length) return;
+    api
+      .getTasks({ meeting: id, archived: 'include' })
+      .then((list) => setTaskCount({ done: list.filter((t) => statuses.find((s) => s.key === t.status)?.is_final).length, total: list.length }))
+      .catch(() => {});
+  }, [id, statuses, refreshKey]);
 
   latest.current = m;
   const payload = (x) => ({ title: x.title, summary: x.summary, participants: x.participants, items: x.items, started_at: x.started_at || null });
@@ -130,7 +139,6 @@ export default function MeetingDetailView() {
       const r = await api.createTasksFromItems({ meeting_id: id, items: cur.items.filter((i) => !i.task_id && !skipped.has(i.title.trim())) });
       bumpRefresh();
       load(await api.getMeeting(id));
-      setTaskCount(null);
       setMsg(`נוצרו ${r.created} משימות${r.failed.length ? `, ${r.failed.length} נכשלו` : ''} · המעקב אחריהן בלשונית "📋 מעקב משימות"`);
     });
 
@@ -176,6 +184,8 @@ export default function MeetingDetailView() {
         </div>
         {error && <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded p-2">{error}</div>}
         {msg && <div className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded p-2">{msg}</div>}
+
+        <MeetingRecap key={m.id} meeting={m} taskCount={taskCount} onOpenTasks={() => setTab('tasks')} />
 
         <div className="flex gap-1 border-b" role="tablist">
           {[

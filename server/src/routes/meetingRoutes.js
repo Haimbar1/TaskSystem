@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { pool } from '../db.js';
 import { requireActor } from '../services/auditLog.js';
 import { resolveCreatorId, createTaskRecord } from '../services/taskCreate.js';
-import { transcribe, formatTranscriptPart, makeInfographic, MissingKeyError } from '../services/aiClient.js';
+import { transcribe, formatTranscriptPart, makeInfographic, makeRecap, MissingKeyError } from '../services/aiClient.js';
+import { createHash } from 'node:crypto';
 import { analyzeUploads } from '../services/recordingAnalysis.js';
 import { enqueueRecordingJob, getRecordingJob, listOpenRecordingJobs, processRecordingJob, requeueRecordingJob, dismissRecordingJobs } from '../services/recordingJobs.js';
 import {
@@ -275,6 +276,32 @@ router.post('/:id/infographic', async (req, res) => {
   } catch (err) {
     res.status(err instanceof MissingKeyError ? 400 : 500).json({ error: err.message });
   }
+});
+
+// The AI recap at the top of the meeting (aiClient.js makeRecap). Made the first time the meeting is
+// opened (the page asks for it when there is none) and kept; `based_on` = a hash of the summary it was
+// made from, so the page can tell when the summary changed since. ?force=1 makes it again.
+const recapBasis = (m) => createHash('md5').update(`${m.title}\n${m.summary.trim() || m.transcript}`).digest('hex').slice(0, 16);
+router.post('/:id/recap', async (req, res) => {
+  if (!isUuid(req.params.id)) return res.status(404).json({ error: 'לא נמצא' });
+  const m = await getMeeting(req.tenantId, req.params.id);
+  if (!m) return res.status(404).json({ error: 'לא נמצא' });
+  if (m.recap && !req.query.force) return res.json({ recap: m.recap });
+  if (!m.summary.trim() && !m.transcript.trim()) return res.status(400).json({ error: 'אין סיכום או תמלול ליצירת תקציר' });
+  try {
+    const recap = { ...(await makeRecap(req.tenantId, m)), based_on: recapBasis(m), made_at: new Date().toISOString() };
+    await pool.query('UPDATE meetings SET recap = $1 WHERE id = $2', [JSON.stringify(recap), m.id]);
+    res.json({ recap });
+  } catch (err) {
+    res.status(err instanceof MissingKeyError ? 400 : 500).json({ error: err.message });
+  }
+});
+// Whether the summary (or title) changed since the recap was made.
+router.get('/:id/recap-basis', async (req, res) => {
+  if (!isUuid(req.params.id)) return res.status(404).json({ error: 'לא נמצא' });
+  const m = await getMeeting(req.tenantId, req.params.id);
+  if (!m) return res.status(404).json({ error: 'לא נמצא' });
+  res.json({ basis: recapBasis(m) });
 });
 
 router.post('/:id/send-summary', async (req, res) => {

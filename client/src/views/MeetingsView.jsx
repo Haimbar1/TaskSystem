@@ -113,8 +113,9 @@ export default function MeetingsView() {
       .makeMeetingRecap(next.id)
       .then((r) => setMeetings((list) => list.map((x) => (x.id === next.id ? { ...x, recap_topic: r.recap?.topic || '' } : x))))
       .catch((e) => {
-        // no AI key / no credit: don't go on asking for every meeting
-        if (/ANTHROPIC|מפתח|credit|קרדיט/i.test(e.message || '')) meetings.forEach((m) => tried.current.add(m.id));
+        // any failure (no AI key / credit, the database busy): stop for this visit, don't go on asking
+        console.error(e);
+        meetings.forEach((m) => tried.current.add(m.id));
       })
       .finally(() => setMaking(null));
   }, [meetings, making]);

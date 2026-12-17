@@ -19,6 +19,12 @@ async function request(path, options = {}, retried = false) {
       ...options.headers,
     },
   });
+  // A read that failed on the server side (e.g. the shared database briefly full) is tried again
+  // twice, a second or two apart, before the screen shows an error. Changes are never re-sent.
+  if (res.status >= 500 && (options.method || 'GET') === 'GET' && (retried === false || typeof retried === 'number') && (retried || 0) < 2) {
+    await new Promise((r) => setTimeout(r, 1200 * ((retried || 0) + 1)));
+    return request(path, options, (retried || 0) + 1);
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => null);
     // The remembered person is gone (e.g. removed from the business): ask again, once.

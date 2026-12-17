@@ -12,6 +12,24 @@ const PERIODS = { all: 'כל התאריכים', week: 'השבוע', month: 'הח
 // By person: who is responsible for the task (its participants), who opened it, or either.
 const WHO = { '': 'כל האנשים', assigned: 'באחריות', created: 'נפתחו ע״י', mine: 'נפתחו ע״י או באחריות' };
 
+// Whom this login picked as "me" after "רק שלי" found nobody (one id per business; only an id
+// that is in the current business's list counts).
+const PICKED_KEY = (userId) => `tasks.pickedMe.${userId}`;
+function readPickedMe(userId) {
+  try {
+    return JSON.parse(localStorage.getItem(PICKED_KEY(userId)) || '[]');
+  } catch {
+    return [];
+  }
+}
+function rememberPickedMe(userId, id) {
+  const ids = [id, ...readPickedMe(userId).filter((x) => x !== id)].slice(0, 20);
+  try {
+    localStorage.setItem(PICKED_KEY(userId), JSON.stringify(ids));
+  } catch {}
+  return ids;
+}
+
 export default function TaskFilters() {
   const { filters, setFilters, user } = useAppContext();
   const [users, setUsers] = useState([]);
@@ -22,14 +40,22 @@ export default function TaskFilters() {
   // "Me": the logged-in person, or inside Monday whoever was picked in "מי את/ה?".
   const actingId = useActingUserId();
   // A super admin signs in with their own user record, which may not be their record in this
-  // business (other id, sometimes another e-mail) — the tasks are assigned to the business one, so
-  // "me" is the person in this business's list with my id, else my e-mail, else my name.
+  // business (other id, other e-mail, even a shorter name — "חיים" for "חיים בר") — the tasks are
+  // assigned to the business one. So "me" is the person in this business's list with my id, else
+  // my e-mail, else my name, else the only one named as my first name, else whom I picked as me
+  // here before (remembered on this device, see pickedMeIds).
   const norm = (v) => String(v || '').trim().toLowerCase();
+  const [pickedIds, setPickedIds] = useState(() => readPickedMe(user?.id));
+  const [pickingMe, setPickingMe] = useState(false);
+  const firstName = norm(user?.name).split(/\s+/)[0];
+  const sameFirst = firstName ? users.filter((u) => norm(u.name) === firstName) : [];
   const meInList = user?.is_embed
     ? users.find((u) => u.id === actingId)
     : users.find((u) => u.id === user?.id) ||
       (user?.email && users.find((u) => norm(u.email) === norm(user.email))) ||
-      (user?.name && users.find((u) => norm(u.name) === norm(user.name)));
+      (user?.name && users.find((u) => norm(u.name) === norm(user.name))) ||
+      (sameFirst.length === 1 ? sameFirst[0] : null) ||
+      users.find((u) => pickedIds.includes(u.id));
   const meId = user?.is_embed ? actingId : meInList?.id || '';
   // Typing is applied after a short pause, not on every key.
   const [text, setText] = useState(filters.q);
@@ -46,7 +72,9 @@ export default function TaskFilters() {
     if (onlyMine) return set({ who: '', whoId: '' });
     // Inside Monday "who am I" is asked first if nobody was picked yet.
     const me = user?.is_embed ? await ensureActingUser().catch(() => '') : meId;
-    // Not found in this business's list: open the person box to pick from (highlighted).
+    // Not found in this business's list: open the person box to pick from (highlighted); the
+    // person picked there is remembered as me in this business.
+    setPickingMe(!me);
     set({ who: 'assigned', whoId: me || '' });
   }
   const active = filters.q || filters.period !== 'all' || filters.archived || filters.who;
@@ -122,7 +150,14 @@ export default function TaskFilters() {
       {filters.who && (
         <select
           value={filters.whoId}
-          onChange={(e) => set({ whoId: e.target.value })}
+          onChange={(e) => {
+            const id = e.target.value;
+            if (pickingMe && id) {
+              setPickingMe(false);
+              setPickedIds(rememberPickedMe(user?.id, id));
+            }
+            set({ whoId: id });
+          }}
           className={`${field} ${filters.whoId ? '' : 'bg-amber-200'}`}
         >
           <option value="">בחר/י…</option>

@@ -87,7 +87,6 @@ export default function ProjectsView() {
   const [error, setError] = useState('');
   const [scope, setScope] = useState('active');
   const [q, setQ] = useState('');
-  const [stationFilter, setStationFilter] = useState('');
   const [showEmpty, setShowEmpty] = useState(false);
   const [open, setOpen] = useState(() => new Set());
 
@@ -113,24 +112,17 @@ export default function ProjectsView() {
   const stations = data?.stations || {};
   const order = (s) => stations[s]?.order ?? 999;
   const colorOf = (s) => stations[s]?.color;
-  const byStation = (a, b) => order(a[0]) - order(b[0]);
 
   const projects = data?.projects || [];
   const emptyCount = projects.filter((p) => !p.items.length).length;
-  const totals = useMemo(() => {
-    const t = {};
-    projects.forEach((p) => p.items.forEach((it) => (t[it.station] = (t[it.station] || 0) + 1)));
-    return Object.entries(t).sort(byStation);
-  }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const visible = useMemo(() => {
     const s = q.trim().toLowerCase();
     return projects.filter((p) => {
       if (!showEmpty && !p.items.length) return false;
-      if (stationFilter && !p.items.some((it) => it.station === stationFilter)) return false;
       return !s || p.name.toLowerCase().includes(s) || p.items.some((it) => it.name.toLowerCase().includes(s));
     });
-  }, [data, q, stationFilter, showEmpty]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, q, showEmpty]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggle = (id) =>
     setOpen((prev) => {
@@ -201,19 +193,6 @@ export default function ProjectsView() {
             className="mb-3 w-full rounded-lg border px-3 py-2 text-sm"
           />
 
-          {totals.length > 0 && (
-            <div className="mb-3 flex flex-wrap items-center gap-1.5">
-              {totals.map(([st, n]) => (
-                <Pill key={st} label={st} count={n} color={colorOf(st)} active={stationFilter === st} onClick={() => setStationFilter(stationFilter === st ? '' : st)} />
-              ))}
-              {stationFilter && (
-                <button onClick={() => setStationFilter('')} className="px-2 text-xs text-gray-500 hover:text-gray-800">
-                  נקה סינון ✕
-                </button>
-              )}
-            </div>
-          )}
-
           {error ? (
             <div className="py-8 text-center">
               <div className="mb-3 text-sm text-red-600">{error}</div>
@@ -229,11 +208,7 @@ export default function ProjectsView() {
             <div className="space-y-1.5">
               {visible.map((p) => {
                 const isOpen = open.has(p.id);
-                const counts = {};
-                p.items.forEach((it) => (counts[it.station] = (counts[it.station] || 0) + 1));
-                const items = p.items
-                  .filter((it) => !stationFilter || it.station === stationFilter)
-                  .sort((a, b) => order(a.station) - order(b.station) || a.name.localeCompare(b.name, 'he'));
+                const items = [...p.items].sort((a, b) => order(a.station) - order(b.station) || a.name.localeCompare(b.name, 'he'));
                 return (
                   <div key={p.id} className={`overflow-hidden rounded-lg border ${isOpen ? 'border-teal-300' : 'border-gray-200'}`}>
                     <button
@@ -245,13 +220,8 @@ export default function ProjectsView() {
                       <span className="min-w-[140px] text-sm font-semibold text-gray-800">{p.name}</span>
                       {p.status && <Pill label={p.status} color={data.statusColors?.[p.status]} />}
                       {data.scope === 'all' && p.group && <span className="text-xs text-gray-400">{p.group}</span>}
-                      <span className="flex flex-1 flex-wrap justify-end gap-1">
-                        {Object.entries(counts)
-                          .sort(byStation)
-                          .map(([st, n]) => (
-                            <Pill key={st} label={st} count={n} color={colorOf(st)} />
-                          ))}
-                        {!p.items.length && <span className="text-xs text-gray-400">אין פריטים</span>}
+                      <span className="flex-1 text-left text-xs text-gray-400">
+                        {p.items.length ? `${p.items.length} פריטים` : 'אין פריטים'}
                       </span>
                     </button>
                     {isOpen && (

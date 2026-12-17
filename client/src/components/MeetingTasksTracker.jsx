@@ -16,7 +16,7 @@ import TaskFormModal from './TaskFormModal.jsx';
 export default function MeetingTasksTracker({ meetingId, meetingTitle, items, users, onGoToItems, onCount }) {
   const { statuses, refreshKey, setFilters } = useAppContext();
   const navigate = useNavigate();
-  // the big Kanban, showing only this meeting's tasks ("🗓 כל הפגישות" box in the search bar)
+  // the big Kanban, showing only this meeting's tasks ("🗓 סינון לפי פגישה…" box in the search bar)
   const openInKanban = (path = '/kanban/status') => {
     setFilters({ ...EMPTY_FILTERS, meetingId: meetingId });
     navigate(path);

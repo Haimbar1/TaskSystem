@@ -65,6 +65,10 @@ export default function KanbanStatusView() {
       {/* One column per status of the business, in its order; scrolls sideways when there are many.
           On a phone the columns are about half as wide (--kanban-col in index.css), so most
           statuses fit on the screen. */}
+      {/* the statuses are still loading (or being tried again): no board with only the archive column */}
+      {!statuses.length ? (
+        <div className="p-6 text-sm text-gray-500 animate-pulse">טוען את עמודות הסטטוס…</div>
+      ) : (
       <div
         className="kanban-board grid gap-2 sm:gap-3 items-start overflow-x-auto"
         style={{ gridTemplateColumns: `repeat(${statuses.length + 1}, minmax(var(--kanban-col), 1fr))` }}
@@ -136,6 +140,7 @@ export default function KanbanStatusView() {
           </div>
         </div>
       </div>
+      )}
     </PageFrame>
 
       {editingTask && (

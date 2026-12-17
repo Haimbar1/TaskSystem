@@ -30,15 +30,26 @@ function rememberPickedMe(userId, id) {
   return ids;
 }
 
+// Read once per visit (not on every page change, which added a database request to each screen);
+// a failed read is tried again next time.
+let meetingsOnce = null;
+function meetingsWithTasks() {
+  if (!meetingsOnce) {
+    meetingsOnce = api.getMeetings().then((list) => list.filter((m) => m.tasks > 0));
+    meetingsOnce.catch(() => { meetingsOnce = null; });
+  }
+  return meetingsOnce;
+}
+
 export default function TaskFilters() {
   const { filters, setFilters, user } = useAppContext();
   const [users, setUsers] = useState([]);
   const recActive = useRecordingActive();
-  // meetings that tasks were made from, for "כל הפגישות" (Haim, 2026-12-17: filter the Kanban by meeting)
+  // meetings that tasks were made from, for "🗓 סינון לפי פגישה…" (Haim, 2026-12-17: filter the Kanban by meeting)
   const [meetings, setMeetings] = useState([]);
   useEffect(() => {
     api.getUsers().then(setUsers).catch(console.error);
-    api.getMeetings().then((list) => setMeetings(list.filter((m) => m.tasks > 0))).catch(() => {});
+    meetingsWithTasks().then(setMeetings).catch(() => {});
   }, []);
   // "Me": the logged-in person, or inside Monday whoever was picked in "מי את/ה?".
   const actingId = useActingUserId();
@@ -176,9 +187,10 @@ export default function TaskFilters() {
           value={filters.meetingId || ''}
           onChange={(e) => set({ meetingId: e.target.value })}
           className={`${field} max-w-[14rem] ${filters.meetingId ? 'bg-violet-100 border-violet-300' : ''}`}
-          title="רק המשימות שנוצרו מפגישה מסוימת"
+          title="לא חובה: בוחרים פגישה כדי לראות רק את המשימות שנוצרו ממנה"
         >
-          <option value="">🗓 כל הפגישות</option>
+          {/* empty = no meeting filter at all: every task, from a meeting or not (Haim, 2026-12-17) */}
+          <option value="">🗓 סינון לפי פגישה…</option>
           {meetings.map((m) => (
             <option key={m.id} value={m.id}>
               {new Date(m.held_at || m.created_at).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric' })} · {m.title || 'ישיבה'} ({m.tasks_done}/{m.tasks})

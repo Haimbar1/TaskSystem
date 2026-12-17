@@ -19,7 +19,7 @@ export function filterParams(f) {
   if (f.whoId && f.who === 'assigned') params.assignee = f.whoId;
   if (f.whoId && f.who === 'created') params.creator = f.whoId;
   if (f.whoId && f.who === 'mine') params.mine = f.whoId;
-  // the tasks made from one meeting ("כל הפגישות" box); its done tasks may be archived, so they show too
+  // the tasks made from one meeting ("🗓 סינון לפי פגישה…" box); its done tasks may be archived, so they show too
   if (f.meetingId) {
     params.meeting = f.meetingId;
     params.archived = 'include';

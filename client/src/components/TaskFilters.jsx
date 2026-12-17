@@ -21,7 +21,14 @@ export default function TaskFilters() {
   }, []);
   // "Me": the logged-in person, or inside Monday whoever was picked in "מי את/ה?".
   const actingId = useActingUserId();
-  const meId = user?.is_embed ? actingId : user?.id;
+  // A super admin signs in with their own user record, which may not be their record in this
+  // business (same e-mail, other id) — the tasks are assigned to the business one, so "me" is
+  // the person in this business's list with my id, or else with my e-mail.
+  const email = String(user?.email || '').toLowerCase();
+  const meId = user?.is_embed
+    ? actingId
+    : (users.find((u) => u.id === user?.id) || users.find((u) => email && String(u.email || '').toLowerCase() === email))?.id ||
+      user?.id;
   // Typing is applied after a short pause, not on every key.
   const [text, setText] = useState(filters.q);
   useEffect(() => {

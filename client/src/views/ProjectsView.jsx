@@ -326,7 +326,7 @@ export default function ProjectsView() {
                       <span className="min-w-[140px] text-sm font-semibold text-gray-800">{p.name}</span>
                       {p.status && <Pill label={p.status} color={data.statusColors?.[p.status]} />}
                       {data.scope === 'all' && p.group && <span className="text-xs text-gray-400">{p.group}</span>}
-                      <span className="flex-1 text-left text-xs text-gray-400">
+                      <span className="text-xs text-gray-400">
                         {p.items.length ? `${p.items.length} פריטים` : 'אין פריטים'}
                       </span>
                     </button>

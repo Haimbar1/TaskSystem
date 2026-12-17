@@ -126,6 +126,30 @@ function NoteCell({ item, canEdit, onSaved }) {
   );
 }
 
+// A project's items by station, as one horizontal bar: a segment per station, its width its share
+// of the items, in monday's station order and colors (as the station tags). Hover = name + count.
+function StationBar({ items, stations }) {
+  if (!items.length) return null;
+  const counts = {};
+  items.forEach((it) => (counts[it.station] = (counts[it.station] || 0) + 1));
+  const parts = Object.entries(counts)
+    .map(([station, n]) => ({ station, n, color: station === NO_STATION ? '#c4c4c4' : stations[station]?.color || '#c4c4c4' }))
+    .sort((a, b) => (stations[a.station]?.order ?? 999) - (stations[b.station]?.order ?? 999));
+  const label = parts.map((p) => `${p.station}: ${p.n}`).join(', ');
+  return (
+    <span role="img" aria-label={`תחנות: ${label}`} className="flex h-3 w-44 shrink-0 gap-[2px] overflow-hidden rounded sm:w-56" dir="rtl">
+      {parts.map((p) => (
+        <span
+          key={p.station}
+          title={`${p.station}: ${p.n} (${Math.round((p.n / items.length) * 100)}%)`}
+          style={{ flexGrow: p.n, flexBasis: 0, backgroundColor: p.color }}
+          className="min-w-[4px] first:rounded-r last:rounded-l hover:opacity-80"
+        />
+      ))}
+    </span>
+  );
+}
+
 function BoardSettings({ boardId, onSaved, onCancel }) {
   const [value, setValue] = useState(boardId || '');
   const [saving, setSaving] = useState(false);
@@ -329,6 +353,8 @@ export default function ProjectsView() {
                       <span className="text-xs text-gray-400">
                         {p.items.length ? `${p.items.length} פריטים` : 'אין פריטים'}
                       </span>
+                      <span className="flex-1" />
+                      <StationBar items={p.items} stations={stations} />
                     </button>
                     {isOpen && (
                       <div className="border-t border-teal-100 bg-white px-3 pb-2">

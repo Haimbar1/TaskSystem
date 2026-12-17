@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { isEmbedUser } from '../embed.js';
 import { recordAction, requireActor } from '../services/auditLog.js';
-import { listProjects, getProjectsBoardId, setProjectsBoardId, MondayError } from '../services/mondayProjects.js';
+import { listProjects, getProjectsBoardId, setProjectsBoardId, saveItemNote, MondayError } from '../services/mondayProjects.js';
 
 // The "פרויקטים" screen: the business's projects from its monday.com board (services/mondayProjects.js).
 const router = Router();
@@ -35,6 +35,20 @@ router.put('/settings', requireActor, async (req, res) => {
   if (error) return res.status(400).json({ error });
   await recordAction(req, { action: 'settings_changed', details: `לוח הפרויקטים במאנדיי: ${String(req.body?.board_id || '').trim() || 'הוסר'}` }); // never throws
   res.json({ board_id: await getProjectsBoardId(req.tenantId) });
+});
+
+// Notes on an item, written here and saved to its row's "הערות" column on the main monday board.
+router.put('/items/:mainId/notes', requireActor, async (req, res) => {
+  try {
+    const saved = await saveItemNote(req.tenantId, req.params.mainId, req.body?.notes);
+    const item = String(req.body?.item_name || '').slice(0, 120);
+    await recordAction(req, { action: 'project_note', details: `${item || `פריט ${req.params.mainId}`}: ${saved.notes ? saved.notes.slice(0, 200) : '(ההערה נמחקה)'}` }); // never throws
+    res.json(saved);
+  } catch (err) {
+    if (err instanceof MondayError) return res.status(err.status).json({ error: err.message });
+    console.error('PUT /api/projects/items/:id/notes failed:', err);
+    res.status(500).json({ error: 'שמירת ההערה נכשלה' });
+  }
 });
 
 export default router;

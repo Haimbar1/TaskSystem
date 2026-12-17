@@ -207,6 +207,8 @@ export const api = {
   // The "פרויקטים" screen: projects + their items' stations from the business's monday board
   getProjects: ({ scope = 'active', fresh = false } = {}) => request(`/api/projects?scope=${scope}${fresh ? '&fresh=1' : ''}`),
   getProjectsSettings: () => request('/api/projects/settings'),
+  saveProjectNote: (mainId, notes, itemName) =>
+    request(`/api/projects/items/${mainId}/notes`, { method: 'PUT', body: JSON.stringify({ notes, item_name: itemName }) }),
   saveProjectsSettings: (data) => request('/api/projects/settings', { method: 'PUT', body: JSON.stringify(data) }),
   getSwitcherModules: () => request('/api/auth/switcher/modules'),
   getSwitcherToken: (moduleKey) =>

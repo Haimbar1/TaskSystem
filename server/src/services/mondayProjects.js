@@ -126,16 +126,11 @@ async function labelColors(token, col, withOrder = false) {
   return out;
 }
 
-// Each item's details for the project progress meeting (Haim, 2026-12-17), from its row on the
-// main board (the subitem's "פריט" link), found there by column title. A title that matches
-// several columns takes the plain one over a mirror (e.g. "מפרק").
+// Each item's details for the project progress meeting, from its row on the main board (the
+// subitem's "פריט" link), found there by column title (the plain column over a mirror). Haim,
+// 2026-12-17: only the notes and the last update — the notes are written on this screen and saved
+// back to that column in monday (saveItemNote), so the next load reads them from there.
 export const DETAIL_FIELDS = [
-  { key: 'manager', title: 'מנהל פרויקט' },
-  { key: 'disassembler', title: 'מפרק' },
-  { key: 'disassembly', title: 'סטטוס פירוק' },
-  { key: 'carpentry', title: 'סטטוס נגרות' },
-  { key: 'paint', title: 'סטטוס צבע' },
-  { key: 'sd', title: 'SD דד ליין' },
   { key: 'notes', title: 'הערות' },
   { key: 'updated', title: 'עדכון אחרון' },
 ];
@@ -327,13 +322,6 @@ export async function listProjects(tenantId, { scope = 'active', fresh = false }
       console.warn('[projects] item details failed:', err?.message);
     }
   }
-  // the most common value among a project's items (its manager, its SD deadline)
-  const common = (list) => {
-    const n = {};
-    list.filter(Boolean).forEach((v) => (n[v] = (n[v] || 0) + 1));
-    return Object.entries(n).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
-  };
-
   // Only the projects in work now: one of its items is on an open group of the main board,
   // or its name is a project name there (as in the onboarding app).
   let current = null;
@@ -356,6 +344,7 @@ export async function listProjects(tenantId, { scope = 'active', fresh = false }
         id: sub.id,
         name: sub.name,
         station: (cv.display_value ?? cv.text ?? '').trim() || NO_STATION,
+        mainId: linkOf(sub) ? String(linkOf(sub)) : null, // its row on the main board (where its notes are saved)
         details: byMain[linkOf(sub)] || {},
       };
     });
@@ -365,8 +354,6 @@ export async function listProjects(tenantId, { scope = 'active', fresh = false }
       group: it.group?.title || '',
       status: status === '--' ? '' : status,
       url: `https://monday.com/boards/${boardId}/pulses/${it.id}`,
-      manager: common(projItems.map((x) => x.details.manager)),
-      sd: common(projItems.map((x) => x.details.sd)),
       items: projItems,
     };
   });
@@ -381,8 +368,50 @@ export async function listProjects(tenantId, { scope = 'active', fresh = false }
     // which details there are (key, title) and their labels' colors (key → label → color)
     detailFields: details.fields.map(({ key, title }) => ({ key, title })),
     detailColors: details.colors,
+    // notes can be written here when the main board has a text / long text "הערות" column
+    canEditNotes: ['long_text', 'text'].includes(details.fields.find((f) => f.key === 'notes')?.type),
     projects,
   };
   cache.set(String(tenantId), { at: Date.now(), key, data });
   return data;
+}
+
+// Writes an item's notes to the "הערות" column of its row on the main board (the board the
+// projects board's items link to), and returns { notes, updated } as monday now has them.
+// mainItemId must be a row of that board.
+export const NOTE_MAX = 2000;
+export async function saveItemNote(tenantId, mainItemId, text) {
+  const id = String(mainItemId || '');
+  if (!/^\d{5,20}$/.test(id)) throw new MondayError('פריט לא תקין', 400);
+  const value = String(text ?? '').replace(/\r\n/g, '\n').trim().slice(0, NOTE_MAX);
+  const boardId = await getProjectsBoardId(tenantId);
+  if (!boardId) throw new MondayError('עדיין לא הוגדר לוח פרויקטים במאנדיי לעסק הזה', 412);
+  const token = await mondayToken(tenantId);
+  if (!token) throw new MondayError('לא נמצא טוקן של מאנדיי בכספת הפורטל של העסק (MONDAY_API_TOKEN)', 424);
+
+  const layout = await boardLayout(token, boardId);
+  if (!layout.mainBoardId) throw new MondayError('לא נמצא הלוח הראשי שהפריטים מקושרים אליו', 404);
+  const details = await detailsLayout(token, layout.mainBoardId);
+  const notesField = details.fields.find((f) => f.key === 'notes');
+  if (!notesField || !['long_text', 'text'].includes(notesField.type)) {
+    throw new MondayError('בלוח הראשי במאנדיי אין עמודת טקסט בשם "הערות"', 409);
+  }
+  const own = await monday(token, `query ($ids: [ID!]) { items(ids: $ids) { id board { id } } }`, { ids: [id] });
+  if (String(own?.items?.[0]?.board?.id || '') !== String(layout.mainBoardId)) {
+    throw new MondayError('הפריט לא נמצא בלוח הראשי במאנדיי', 404);
+  }
+  await monday(
+    token,
+    `mutation ($b: ID!, $i: ID!, $c: String!, $v: String!) { change_simple_column_value(board_id: $b, item_id: $i, column_id: $c, value: $v) { id } }`,
+    { b: String(layout.mainBoardId), i: id, c: notesField.colId, v: value }
+  );
+  const row = (await fetchDetails(token, details, [id]))[id] || {};
+  const saved = { notes: row.notes || '', updated: row.updated || '' };
+
+  // the cached list shows the new notes too
+  const hit = cache.get(String(tenantId));
+  for (const p of hit?.data?.projects || []) {
+    for (const it of p.items) if (it.mainId === id) it.details = { ...it.details, ...saved };
+  }
+  return saved;
 }

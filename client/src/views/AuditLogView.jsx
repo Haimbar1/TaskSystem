@@ -14,6 +14,7 @@ const ACTION = {
   attachment_deleted: 'קובץ נמחק',
   statuses_changed: 'סטטוסים עודכנו',
   settings_changed: 'הגדרות עודכנו',
+  project_note: 'הערה בפרויקט (מאנדיי)',
   user_added: 'משתמש נוסף',
   user_updated: 'משתמש עודכן',
   user_deleted: 'משתמש נמחק',

@@ -3,9 +3,11 @@ import { api } from '../api.js';
 import PageFrame from '../components/PageFrame.jsx';
 
 // "פרויקטים" (Haim, 2026-12-17): the business's projects from its monday.com board — each project
-// with its status, and each of its items (פריטים) with the station (תחנה) it is at. Read only for
-// now; later projects are to be linked to tasks. Server: routes/projectRoutes.js,
-// services/mondayProjects.js. The board is set here by the business admin (⚙️ לוח מאנדיי).
+// with its status, and each of its items (פריטים) with its station (shown as "סטטוס"), its notes and
+// the date it was last updated. The notes are written here and saved to the item's "הערות" column on
+// the main monday board, so the next load reads them back from there. Later projects are to be
+// linked to tasks. Server: routes/projectRoutes.js, services/mondayProjects.js. The board is set here
+// by the business admin (⚙️ לוח מאנדיי).
 
 const NO_STATION = 'ללא תחנה';
 
@@ -37,6 +39,78 @@ function Pill({ label, color, count, active, onClick }) {
       {label}
       {count != null && <b>{count}</b>}
     </Tag>
+  );
+}
+
+// An item's notes: click to write; saved to monday when the box loses focus (or Ctrl+Enter), Esc cancels.
+function NoteCell({ item, canEdit, onSaved }) {
+  const notes = item.details?.notes || '';
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(notes);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const editable = canEdit && item.mainId;
+
+  async function save() {
+    if (value.trim() === notes.trim()) {
+      setEditing(false);
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      const saved = await api.saveProjectNote(item.mainId, value, item.name);
+      onSaved(saved);
+      setEditing(false);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (editing) {
+    return (
+      <div className="w-72">
+        <textarea
+          autoFocus
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onBlur={() => !saving && save()}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              setValue(notes);
+              setError('');
+              setEditing(false);
+            } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              save();
+            }
+          }}
+          disabled={saving}
+          rows={3}
+          maxLength={2000}
+          placeholder="הערה לפריט…"
+          className="w-full rounded-md border border-teal-300 px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-teal-500"
+        />
+        <div className="text-[11px] text-gray-400">{saving ? 'שומר במאנדיי…' : 'נשמר כשיוצאים מהתיבה · Esc לביטול'}</div>
+        {error && <div className="text-[11px] text-red-600">{error}</div>}
+      </div>
+    );
+  }
+  if (!editable) return <div className="max-w-xs whitespace-pre-line text-xs text-gray-600">{notes}</div>;
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        setValue(notes);
+        setEditing(true);
+      }}
+      title="לחצו לכתיבת הערה — נשמרת במאנדיי"
+      className="block max-w-xs whitespace-pre-line rounded px-1 -mx-1 text-right text-xs text-gray-600 hover:bg-teal-50"
+    >
+      {notes || <span className="text-gray-300">+ הערה</span>}
+    </button>
   );
 }
 
@@ -121,16 +195,16 @@ export default function ProjectsView() {
   // the item details from the main board (server: DETAIL_FIELDS in services/mondayProjects.js)
   const detailKeys = new Set((data?.detailFields || []).map((f) => f.key));
   const has = (key) => detailKeys.has(key);
-  const detailColor = (key, label) => data?.detailColors?.[key]?.[label] || '';
-  const statusCell = (field, value, who) =>
-    value || who ? (
-      <span className="inline-flex flex-wrap items-center gap-1">
-        {value && <Pill label={value} color={detailColor(field, value) || '#e5e7eb'} />}
-        {who && <span className="text-xs text-gray-500">{who}</span>}
-      </span>
-    ) : (
-      <span className="text-xs text-gray-300">—</span>
-    );
+
+  // a note saved to monday → shown on every item of that main board row
+  const noteSaved = (mainId, saved) =>
+    setData((d) => ({
+      ...d,
+      projects: d.projects.map((p) => ({
+        ...p,
+        items: p.items.map((it) => (it.mainId === mainId ? { ...it, details: { ...it.details, ...saved } } : it)),
+      })),
+    }));
 
   const projects = data?.projects || [];
   const emptyCount = projects.filter((p) => !p.items.length).length;
@@ -183,7 +257,7 @@ export default function ProjectsView() {
     ? `${data.board.name} · ${visible.length} פרויקטים · ${projects.reduce((n, p) => n + p.items.length, 0)} פריטים${
         data.currentGroups?.length ? ` · רק בעבודה (${data.currentGroups.join(', ')})` : ''
       }`
-    : 'הפרויקטים מלוח מאנדיי — הסטטוס של כל פרויקט והתחנה של כל פריט';
+    : 'הפרויקטים מלוח מאנדיי — הסטטוס של כל פרויקט ושל כל פריט, עם הערות';
 
   return (
     <PageFrame title="פרויקטים" subtitle={subtitle} actions={actions}>
@@ -241,12 +315,6 @@ export default function ProjectsView() {
                       <span className="min-w-[140px] text-sm font-semibold text-gray-800">{p.name}</span>
                       {p.status && <Pill label={p.status} color={data.statusColors?.[p.status]} />}
                       {data.scope === 'all' && p.group && <span className="text-xs text-gray-400">{p.group}</span>}
-                      {p.manager && (
-                        <span className="text-xs text-gray-600">
-                          מנהל/ת: <Pill label={p.manager} color={detailColor('manager', p.manager)} />
-                        </span>
-                      )}
-                      {p.sd && <span className="text-xs text-gray-600">SD דד ליין: <b className="font-medium">{formatDate(p.sd)}</b></span>}
                       <span className="flex-1 text-left text-xs text-gray-400">
                         {p.items.length ? `${p.items.length} פריטים` : 'אין פריטים'}
                       </span>
@@ -258,10 +326,7 @@ export default function ProjectsView() {
                             <thead>
                               <tr className="whitespace-nowrap text-right text-xs text-gray-500">
                                 <th className="py-2 pl-6 font-medium">פריט</th>
-                                <th className="py-2 pl-4 font-medium">תחנה</th>
-                                {has('disassembly') && <th className="py-2 pl-4 font-medium">פירוק</th>}
-                                {has('carpentry') && <th className="py-2 pl-4 font-medium">נגרות</th>}
-                                {has('paint') && <th className="py-2 pl-4 font-medium">צבע</th>}
+                                <th className="py-2 pl-4 font-medium">סטטוס</th>
                                 {has('notes') && <th className="py-2 pl-4 font-medium">הערות</th>}
                                 {has('updated') && <th className="py-2 font-medium">עודכן</th>}
                               </tr>
@@ -276,23 +341,10 @@ export default function ProjectsView() {
                                     <td className="py-2 pl-4">
                                       <Pill label={it.station} color={it.station === NO_STATION ? '' : colorOf(it.station)} />
                                     </td>
-                                    {has('disassembly') && (
-                                      <td className="py-2 pl-4">
-                                        {statusCell('disassembly', d.disassembly, d.disassembler)}
-                                      </td>
-                                    )}
-                                    {has('carpentry') && (
-                                      <td className="py-2 pl-4">
-                                        {statusCell('carpentry', d.carpentry)}
-                                      </td>
-                                    )}
-                                    {has('paint') && (
-                                      <td className="py-2 pl-4">
-                                        {statusCell('paint', d.paint)}
-                                      </td>
-                                    )}
                                     {has('notes') && (
-                                      <td className="max-w-xs py-2 pl-4 text-xs text-gray-600 whitespace-pre-line">{d.notes || ''}</td>
+                                      <td className="py-2 pl-4">
+                                        <NoteCell item={it} canEdit={data.canEditNotes} onSaved={(saved) => noteSaved(it.mainId, saved)} />
+                                      </td>
                                     )}
                                     {has('updated') && (
                                       <td className={`whitespace-nowrap py-2 text-xs ${stale ? 'text-red-600' : 'text-gray-400'}`}

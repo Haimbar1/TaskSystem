@@ -17,9 +17,9 @@ export default function MeetingTasksTracker({ meetingId, meetingTitle, items, us
   const { statuses, refreshKey, setFilters } = useAppContext();
   const navigate = useNavigate();
   // the big Kanban, showing only this meeting's tasks ("🗓 כל הפגישות" box in the search bar)
-  const openInKanban = () => {
+  const openInKanban = (path = '/kanban/status') => {
     setFilters({ ...EMPTY_FILTERS, meetingId: meetingId });
-    navigate('/kanban/status');
+    navigate(path);
   };
   const [tasks, setTasks] = useState(null);
   const [error, setError] = useState('');
@@ -40,6 +40,7 @@ export default function MeetingTasksTracker({ meetingId, meetingTitle, items, us
   const done = list.filter(isFinal).length;
   const overdue = list.filter((t) => isOverdue(t, statuses)).length;
   const open = list.length - done;
+  const noOne = list.filter((t) => !isFinal(t) && !(t.assignees || []).length).length;
   const pct = list.length ? Math.round((done / list.length) * 100) : 0;
   useEffect(() => {
     if (tasks) onCount?.(done, list.length);
@@ -132,6 +133,16 @@ export default function MeetingTasksTracker({ meetingId, meetingTitle, items, us
             </div>
           </div>
 
+          {/* tasks nobody is responsible for: assigned by dragging, in the assignee Kanban filtered to this meeting */}
+          {noOne > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              <span>👤 {noOne === 1 ? 'משימה אחת בלי אחראי' : `${noOne} משימות בלי אחראי`}</span>
+              <button type="button" onClick={() => openInKanban('/kanban/assignee')} className="font-medium text-teal-800 hover:underline">
+                לשיוך בגרירה בקנבן לפי אחראי ←
+              </button>
+            </div>
+          )}
+
           {/* a small Kanban of just this meeting's tasks */}
           <div
             className="grid gap-2 items-start overflow-x-auto pb-1"
@@ -175,7 +186,7 @@ export default function MeetingTasksTracker({ meetingId, meetingTitle, items, us
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-gray-500">גוררים משימה בין העמודות כדי לעדכן את הסטטוס · לחיצה כפולה פותחת אותה</p>
-            <button type="button" onClick={openInKanban} className="text-sm text-teal-700 hover:underline">
+            <button type="button" onClick={() => openInKanban()} className="text-sm text-teal-700 hover:underline">
               פתח בקנבן הגדול, מסונן לפגישה הזו ←
             </button>
           </div>

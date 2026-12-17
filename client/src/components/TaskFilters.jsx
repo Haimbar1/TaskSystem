@@ -22,13 +22,15 @@ export default function TaskFilters() {
   // "Me": the logged-in person, or inside Monday whoever was picked in "מי את/ה?".
   const actingId = useActingUserId();
   // A super admin signs in with their own user record, which may not be their record in this
-  // business (same e-mail, other id) — the tasks are assigned to the business one, so "me" is
-  // the person in this business's list with my id, or else with my e-mail.
-  const email = String(user?.email || '').toLowerCase();
-  const meId = user?.is_embed
-    ? actingId
-    : (users.find((u) => u.id === user?.id) || users.find((u) => email && String(u.email || '').toLowerCase() === email))?.id ||
-      user?.id;
+  // business (other id, sometimes another e-mail) — the tasks are assigned to the business one, so
+  // "me" is the person in this business's list with my id, else my e-mail, else my name.
+  const norm = (v) => String(v || '').trim().toLowerCase();
+  const meInList = user?.is_embed
+    ? users.find((u) => u.id === actingId)
+    : users.find((u) => u.id === user?.id) ||
+      (user?.email && users.find((u) => norm(u.email) === norm(user.email))) ||
+      (user?.name && users.find((u) => norm(u.name) === norm(user.name)));
+  const meId = user?.is_embed ? actingId : meInList?.id || '';
   // Typing is applied after a short pause, not on every key.
   const [text, setText] = useState(filters.q);
   useEffect(() => {
@@ -44,7 +46,8 @@ export default function TaskFilters() {
     if (onlyMine) return set({ who: '', whoId: '' });
     // Inside Monday "who am I" is asked first if nobody was picked yet.
     const me = user?.is_embed ? await ensureActingUser().catch(() => '') : meId;
-    if (me) set({ who: 'assigned', whoId: me });
+    // Not found in this business's list: open the person box to pick from (highlighted).
+    set({ who: 'assigned', whoId: me || '' });
   }
   const active = filters.q || filters.period !== 'all' || filters.archived || filters.who;
   const field = 'border rounded-lg px-2 py-1.5 text-sm bg-white';

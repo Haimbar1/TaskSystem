@@ -83,7 +83,7 @@ function NoteCell({ item, canEdit, onSaved }) {
 
   if (editing) {
     return (
-      <div className="w-72">
+      <div className="w-full">
         <textarea
           autoFocus
           value={value}
@@ -100,17 +100,17 @@ function NoteCell({ item, canEdit, onSaved }) {
             }
           }}
           disabled={saving}
-          rows={3}
+          rows={Math.min(14, Math.max(3, value.split('\n').reduce((n, line) => n + Math.ceil((line.length || 1) / 60), 0) + 1))}
           maxLength={2000}
           placeholder="הערה לפריט…"
-          className="w-full rounded-md border border-teal-300 px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-teal-500"
+          className="w-full resize-y rounded-md border border-teal-300 px-2 py-1 text-xs leading-5 focus:outline-none focus:ring-1 focus:ring-teal-500"
         />
         <div className="text-[11px] text-gray-400">{saving ? 'שומר במאנדיי…' : 'נשמר כשיוצאים מהתיבה · Esc לביטול'}</div>
         {error && <div className="text-[11px] text-red-600">{error}</div>}
       </div>
     );
   }
-  if (!editable) return <div className="max-w-xs whitespace-pre-line text-xs text-gray-600">{notes}</div>;
+  if (!editable) return <div className="whitespace-pre-line text-xs leading-5 text-gray-600">{notes}</div>;
   return (
     <button
       type="button"
@@ -119,7 +119,7 @@ function NoteCell({ item, canEdit, onSaved }) {
         setEditing(true);
       }}
       title="לחצו לכתיבת הערה — נשמרת במאנדיי"
-      className="block max-w-xs whitespace-pre-line rounded px-1 -mx-1 text-right text-xs text-gray-600 hover:bg-teal-50"
+      className="block w-full whitespace-pre-line rounded px-1 -mx-1 text-right text-xs leading-5 text-gray-600 hover:bg-teal-50"
     >
       {notes || <span className="text-gray-300">+ הערה</span>}
     </button>
@@ -338,7 +338,7 @@ export default function ProjectsView() {
                               <tr className="whitespace-nowrap text-right text-xs text-gray-500">
                                 <th className="py-2 pl-6 font-medium">פריט</th>
                                 <th className="py-2 pl-4 font-medium">סטטוס</th>
-                                {has('notes') && <th className="py-2 pl-4 font-medium">הערות</th>}
+                                {has('notes') && <th className="w-[30rem] min-w-[18rem] py-2 pl-4 font-medium">הערות</th>}
                                 {has('updated') && <th className="py-2 font-medium">עודכן</th>}
                               </tr>
                             </thead>
@@ -356,7 +356,7 @@ export default function ProjectsView() {
                                       <Pill label={it.station} color={it.station === NO_STATION ? '' : colorOf(it.station)} />
                                     </td>
                                     {has('notes') && (
-                                      <td className="py-2 pl-4">
+                                      <td className="w-[30rem] min-w-[18rem] py-2 pl-4">
                                         <NoteCell item={it} canEdit={data.canEditNotes} onSaved={(saved) => noteSaved(it.mainId, saved)} />
                                       </td>
                                     )}

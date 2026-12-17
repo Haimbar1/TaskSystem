@@ -15,7 +15,7 @@ import { getVaultSecret } from '../tenantSecrets.js';
 
 const MONDAY_API = 'https://api.monday.com/v2';
 const API_VERSION = '2025-04'; // mirror display_value needs >= 2023-10
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 100; // projects per page: with their items' links only (no mirrors), so light
 const MAX_PAGES = 40;
 export const MONDAY_TOKEN_KEYS = ['MONDAY_API_TOKEN', 'MONDAY_TOKEN', 'MONDAY_API_KEY', 'VITE_MONDAY_TOKEN'];
 export const NO_STATION = 'ללא תחנה';
@@ -92,6 +92,7 @@ export async function setProjectsBoardId(tenantId, value) {
     )
     .catch((err) => console.warn('[projects] saving the board on the other rows failed:', err?.message));
   cache.clear();
+  layoutCache.clear();
   return null;
 }
 
@@ -225,9 +226,7 @@ async function fetchDetails(token, layout, ids) {
   const out = {};
   if (!layout.fields.length) return out;
   const colIds = layout.fields.map((f) => JSON.stringify(f.colId)).join(', ');
-  const chunks = [];
-  for (let i = 0; i < ids.length; i += 100) chunks.push(ids.slice(i, i + 100));
-  for (const chunk of chunks) {
+  await inChunks(ids, async (chunk) => {
     const d = await monday(
       token,
       `query ($ids: [ID!]) { items(ids: $ids, limit: 100) { id column_values(ids: [${colIds}]) { id text ... on MirrorValue { display_value } } } }`,
@@ -241,8 +240,37 @@ async function fetchDetails(token, layout, ids) {
       }
       out[it.id] = row;
     }
-  }
+  });
   return out;
+}
+
+// fn(chunk of up to 100 ids), a few chunks at a time
+async function inChunks(ids, fn, size = 100, parallel = 4) {
+  const chunks = [];
+  for (let i = 0; i < ids.length; i += size) chunks.push(ids.slice(i, i + size));
+  for (let i = 0; i < chunks.length; i += parallel) await Promise.all(chunks.slice(i, i + parallel).map(fn));
+}
+
+// The boards' layout (columns, labels, groups) hardly changes: kept for half an hour, so a load
+// goes straight to the items. 🔄 (fresh) reads it again.
+const layoutCache = new Map(); // boardId → { at, value }
+const LAYOUT_MS = 30 * 60 * 1000;
+async function cachedLayout(token, boardId, fresh) {
+  const hit = layoutCache.get(String(boardId));
+  if (!fresh && hit && Date.now() - hit.at < LAYOUT_MS) return hit.value;
+  const layout = await boardLayout(token, boardId);
+  const [gd, details] = await Promise.all([
+    monday(token, `query ($b: [ID!]) { boards(ids: $b) { groups { id title } } }`, { b: [boardId] }),
+    layout.mainBoardId
+      ? detailsLayout(token, layout.mainBoardId).catch((err) => {
+          console.warn('[projects] item details layout failed:', err?.message);
+          return { fields: [], colors: {} };
+        })
+      : { fields: [], colors: {} },
+  ]);
+  const value = { layout, groups: gd?.boards?.[0]?.groups || [], details };
+  layoutCache.set(String(boardId), { at: Date.now(), value });
+  return value;
 }
 
 // Which columns hold the project status and the station, and the station labels' colors and order
@@ -344,67 +372,83 @@ export async function listProjects(tenantId, { scope = 'active', fresh = false }
   const hit = cache.get(String(tenantId));
   if (!fresh && hit && hit.key === key && Date.now() - hit.at < CACHE_MS) return hit.data;
 
-  const layout = await boardLayout(token, boardId);
-  const gd = await monday(token, `query ($b: [ID!]) { boards(ids: $b) { groups { id title } } }`, { b: [boardId] });
-  const groups = gd?.boards?.[0]?.groups || [];
+  const { layout, groups, details } = await cachedLayout(token, boardId, fresh);
   const activeGroup = groups.find((g) => g.title.includes('פעיל'));
   const groupRule = scope === 'active' && activeGroup
     ? `, query_params: { rules: [{ column_id: "group", compare_value: [${JSON.stringify(activeGroup.id)}], operator: any_of }] }`
     : '';
 
+  // 1. The projects and their items' links only — light, no mirrors (the station is a mirror, and
+  //    monday is slow to work those out) — together with which rows of the main board are in work.
   const statusIds = layout.statusColId ? `"${layout.statusColId}"` : '';
-  const stationIds = [layout.stationColId, layout.linkColId].filter(Boolean).map((id) => `"${id}"`).join(', ');
+  const linkIds = layout.linkColId ? `"${layout.linkColId}"` : '';
   const fields = `
     id name
     group { id title }
     column_values(ids: [${statusIds}]) { id text }
     subitems {
       id name
-      column_values(ids: [${stationIds}]) { id text ... on MirrorValue { display_value } ... on BoardRelationValue { linked_item_ids } }
+      column_values(ids: [${linkIds}]) { id ... on BoardRelationValue { linked_item_ids } }
     }`;
-
-  const items = [];
-  let d = await monday(token, `query ($b: [ID!]) { boards(ids: $b) { items_page(limit: ${PAGE_SIZE}${groupRule}) { cursor items { ${fields} } } } }`, { b: [boardId] });
-  let page = d?.boards?.[0]?.items_page;
-  items.push(...(page?.items || []));
-  for (let n = 1; page?.cursor && n < MAX_PAGES; n++) {
-    d = await monday(token, `query ($c: String!) { next_items_page(limit: ${PAGE_SIZE}, cursor: $c) { cursor items { ${fields} } } }`, { c: page.cursor });
-    page = d?.next_items_page;
-    items.push(...(page?.items || []));
-  }
-
-  // Each item's row on the main board → its details (manager, production statuses, notes…)
-  const linkOf = (sub) => sub.column_values?.find((c) => c.id === layout.linkColId)?.linked_item_ids?.[0] || null;
-  const mainIds = [...new Set(items.flatMap((it) => (it.subitems || []).map(linkOf)).filter(Boolean))];
-  let details = { fields: [], colors: {} };
-  let byMain = {};
-  if (layout.mainBoardId && mainIds.length) {
-    try {
-      details = await detailsLayout(token, layout.mainBoardId);
-      byMain = await fetchDetails(token, details, mainIds);
-    } catch (err) {
-      // the list still shows without them
-      console.warn('[projects] item details failed:', err?.message);
+  const fetchItems = async () => {
+    const out = [];
+    let d = await monday(token, `query ($b: [ID!]) { boards(ids: $b) { items_page(limit: ${PAGE_SIZE}${groupRule}) { cursor items { ${fields} } } } }`, { b: [boardId] });
+    let page = d?.boards?.[0]?.items_page;
+    out.push(...(page?.items || []));
+    for (let n = 1; page?.cursor && n < MAX_PAGES; n++) {
+      d = await monday(token, `query ($c: String!) { next_items_page(limit: ${PAGE_SIZE}, cursor: $c) { cursor items { ${fields} } } }`, { c: page.cursor });
+      page = d?.next_items_page;
+      out.push(...(page?.items || []));
     }
-  }
+    return out;
+  };
   // Only the projects in work now: one of its items is on an open group of the main board,
   // or its name is a project name there (as in the onboarding app).
-  let current = null;
-  if (scope === 'active' && layout.mainBoardId) {
-    try {
-      current = await currentOnMain(token, layout.mainBoardId);
-    } catch (err) {
-      console.warn('[projects] current filter failed:', err?.message);
-    }
-  }
+  const fetchCurrent = () =>
+    scope === 'active' && layout.mainBoardId
+      ? currentOnMain(token, layout.mainBoardId).catch((err) => {
+          console.warn('[projects] current filter failed:', err?.message);
+          return null;
+        })
+      : null;
+  const [items, current] = await Promise.all([fetchItems(), fetchCurrent()]);
+
+  const linkOf = (sub) => sub.column_values?.find((c) => c.id === layout.linkColId)?.linked_item_ids?.[0] || null;
   const isCurrent = (it) => !current
     || current.names.has(it.name.trim())
     || (it.subitems || []).some((sub) => current.ids.has(String(linkOf(sub))));
+  const kept = items.filter(isCurrent);
 
-  const projects = items.filter(isCurrent).map((it) => {
+  // 2. For those projects only: each item's station, and its details from the main board.
+  const subIds = kept.flatMap((it) => (it.subitems || []).map((sub) => String(sub.id)));
+  const mainIds = [...new Set(kept.flatMap((it) => (it.subitems || []).map(linkOf)).filter(Boolean).map(String))];
+  const stationOf = {};
+  const fetchStations = () =>
+    layout.stationColId && subIds.length
+      ? inChunks(subIds, async (chunk) => {
+          const d = await monday(
+            token,
+            `query ($ids: [ID!]) { items(ids: $ids, limit: 100) { id column_values(ids: [${JSON.stringify(layout.stationColId)}]) { text ... on MirrorValue { display_value } } } }`,
+            { ids: chunk }
+          );
+          for (const it of d?.items || []) {
+            const cv = it.column_values?.[0] || {};
+            stationOf[it.id] = (cv.display_value ?? cv.text ?? '').trim();
+          }
+        })
+      : null;
+  const fetchMain = () =>
+    layout.mainBoardId && mainIds.length && details.fields.length
+      ? fetchDetails(token, details, mainIds).catch((err) => {
+          console.warn('[projects] item details failed:', err?.message); // the list still shows without them
+          return {};
+        })
+      : {};
+  const [, byMain] = await Promise.all([fetchStations(), fetchMain()]);
+
+  const projects = kept.map((it) => {
     const status = (it.column_values?.[0]?.text || '').trim();
     const projItems = (it.subitems || []).map((sub) => {
-      const cv = sub.column_values?.find((c) => c.id === layout.stationColId) || {};
       const details = byMain[linkOf(sub)] || {};
       const num = splitItemNumber(sub.name, details.code);
       return {
@@ -413,7 +457,7 @@ export async function listProjects(tenantId, { scope = 'active', fresh = false }
         number: num.number,
         title: num.title,
         sortKey: num.sortKey,
-        station: (cv.display_value ?? cv.text ?? '').trim() || NO_STATION,
+        station: stationOf[sub.id] || NO_STATION,
         mainId: linkOf(sub) ? String(linkOf(sub)) : null, // its row on the main board (where its notes are saved)
         details,
       };
@@ -459,9 +503,8 @@ export async function saveItemNote(tenantId, mainItemId, text) {
   const token = await mondayToken(tenantId);
   if (!token) throw new MondayError('לא נמצא טוקן של מאנדיי בכספת הפורטל של העסק (MONDAY_API_TOKEN)', 424);
 
-  const layout = await boardLayout(token, boardId);
+  const { layout, details } = await cachedLayout(token, boardId, false);
   if (!layout.mainBoardId) throw new MondayError('לא נמצא הלוח הראשי שהפריטים מקושרים אליו', 404);
-  const details = await detailsLayout(token, layout.mainBoardId);
   const notesField = details.fields.find((f) => f.key === 'notes');
   if (!notesField || !['long_text', 'text'].includes(notesField.type)) {
     throw new MondayError('בלוח הראשי במאנדיי אין עמודת טקסט בשם "הערות"', 409);

@@ -1,0 +1,40 @@
+import { Router } from 'express';
+import { isEmbedUser } from '../embed.js';
+import { recordAction, requireActor } from '../services/auditLog.js';
+import { listProjects, getProjectsBoardId, setProjectsBoardId, MondayError } from '../services/mondayProjects.js';
+
+// The "פרויקטים" screen: the business's projects from its monday.com board (services/mondayProjects.js).
+const router = Router();
+
+const isAdmin = (user) => user.role === 'admin' || user.is_super_admin || isEmbedUser(user);
+
+router.get('/', async (req, res) => {
+  try {
+    const data = await listProjects(req.tenantId, {
+      scope: req.query.scope === 'all' ? 'all' : 'active',
+      fresh: req.query.fresh === '1',
+    });
+    res.json(data);
+  } catch (err) {
+    if (err instanceof MondayError) {
+      return res.status(err.status).json({ error: err.message, code: err.status === 412 ? 'no-board' : undefined });
+    }
+    console.error('GET /api/projects failed:', err);
+    res.status(500).json({ error: 'שגיאה בטעינת הפרויקטים' });
+  }
+});
+
+router.get('/settings', async (req, res) => {
+  res.json({ board_id: await getProjectsBoardId(req.tenantId), can_edit: isAdmin(req.user) });
+});
+
+// The business admin sets which monday board holds the projects.
+router.put('/settings', requireActor, async (req, res) => {
+  if (!isAdmin(req.user)) return res.status(403).json({ error: 'Admins only' });
+  const error = await setProjectsBoardId(req.tenantId, req.body?.board_id);
+  if (error) return res.status(400).json({ error });
+  await recordAction(req, { action: 'settings_changed', details: `לוח הפרויקטים במאנדיי: ${String(req.body?.board_id || '').trim() || 'הוסר'}` }); // never throws
+  res.json({ board_id: await getProjectsBoardId(req.tenantId) });
+});
+
+export default router;

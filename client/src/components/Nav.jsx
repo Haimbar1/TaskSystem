@@ -74,6 +74,13 @@ export default function Nav() {
             <NavLink to="/meetings" className={linkClass}>
               פגישות
             </NavLink>
+            {/* The business's projects from its monday board (Haim, 2026-12-17) — for everyone once a
+                board is set; before that only the admins, who set it there. */}
+            {(user?.hasProjectsBoard || canManageUsers) && (
+              <NavLink to="/projects" className={linkClass}>
+                פרויקטים
+              </NavLink>
+            )}
             {/* The action log in the bar (Haim, 2026-10-28) — the business's people are in the gear
                 menu ("משתמשי העסק (Monday)"). */}
             {canManageUsers && (

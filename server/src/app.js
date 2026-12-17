@@ -15,6 +15,7 @@ import helpRoutes from './routes/helpRoutes.js';
 import meetingRoutes from './routes/meetingRoutes.js';
 import dictationRoutes from './routes/dictationRoutes.js';
 import googleDriveRoutes from './routes/googleDriveRoutes.js';
+import projectRoutes from './routes/projectRoutes.js';
 import { requireAuth } from './middleware/requireAuth.js';
 import { requireTenant } from './middleware/tenant.js';
 import { dropStaleEmbedSession } from './embed.js';
@@ -73,6 +74,8 @@ app.use('/api/meetings', requireAuth, requireTenant, meetingRoutes);
 // Voice input for any text field (the microphone button): short audio in, text out
 app.use('/api/dictation', requireAuth, requireTenant, dictationRoutes);
 app.use('/api/google-drive', requireAuth, requireTenant, googleDriveRoutes);
+// The business's projects from its monday.com board (routes/projectRoutes.js)
+app.use('/api/projects', requireAuth, requireTenant, projectRoutes);
 app.use('/api/users', requireAuth, requireTenant, userRoutes);
 // The help assistant (asks the CRM's help service — see routes/helpRoutes.js)
 app.use('/api/help', requireAuth, requireTenant, helpRoutes);

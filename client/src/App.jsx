@@ -14,6 +14,7 @@ import StatusSettingsView from './views/StatusSettingsView.jsx';
 import AuditLogView from './views/AuditLogView.jsx';
 import MeetingsView from './views/MeetingsView.jsx';
 import MeetingDetailView from './views/MeetingDetailView.jsx';
+import ProjectsView from './views/ProjectsView.jsx';
 import WhatsAppSentToast from './components/WhatsAppSentToast.jsx';
 import UploadToast from './components/UploadToast.jsx';
 import RecordingJobsToast from './components/RecordingJobsToast.jsx';
@@ -75,6 +76,7 @@ export default function App() {
             <Route path="/kanban/assignee" element={<KanbanAssigneeView />} />
             <Route path="/meetings" element={<MeetingsView />} />
             <Route path="/meetings/:id" element={<MeetingDetailView />} />
+            <Route path="/projects" element={<ProjectsView />} />
             <Route
               path="/users"
               element={canManageUsers ? <UsersView embedded={!!(user.activeTenantHasEmbed || user.is_embed)} /> : <Navigate to="/" replace />}

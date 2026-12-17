@@ -204,6 +204,10 @@ export const api = {
   clearEmbedToken: () => request('/api/tenants/embed-token', { method: 'DELETE' }),
   switchTenant:(tenantId) => request('/api/auth/switch-tenant', { method: 'POST', body: JSON.stringify({ tenantId }) }),
   me: () => request('/api/auth/me'),
+  // The "פרויקטים" screen: projects + their items' stations from the business's monday board
+  getProjects: ({ scope = 'active', fresh = false } = {}) => request(`/api/projects?scope=${scope}${fresh ? '&fresh=1' : ''}`),
+  getProjectsSettings: () => request('/api/projects/settings'),
+  saveProjectsSettings: (data) => request('/api/projects/settings', { method: 'PUT', body: JSON.stringify(data) }),
   getSwitcherModules: () => request('/api/auth/switcher/modules'),
   getSwitcherToken: (moduleKey) =>
     request('/api/auth/switcher/token', { method: 'POST', body: JSON.stringify({ moduleKey }) }),

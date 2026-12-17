@@ -209,6 +209,8 @@ router.get('/me', async (req, res) => {
       activeTenantId,
       activeTenantName: rows[0]?.name || null,
       activePortalTenantId: rows[0]?.portal_tenant_id ?? null,
+      // the "פרויקטים" screen has a monday board (services/mondayProjects.js)
+      hasProjectsBoard: Boolean(rows[0]?.monday_projects_board_id),
       is_embed: isEmbedUser(req.user),
       // Inside Monday: who was picked in "מי את/ה?" on this device, if remembered.
       acting_user_id: isEmbedUser(req.user) ? (await businessUser(req.user.tenant_id, cookieActingUser(req)))?.id || null : null,

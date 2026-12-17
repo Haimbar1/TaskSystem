@@ -2,7 +2,7 @@
 // becomes GET /api/tasks parameters: words in any field (title, description, notes, assignees,
 // status, priority), and a period — this week
 // (Sunday to Saturday), this month, or between two dates — on the due, created or completed date —
-// and by person: the tasks someone opened ('created'), or opened or is responsible for ('mine').
+// and by person: the tasks someone is responsible for ('assigned', also the "רק שלי" button), opened ('created'), or opened or is responsible for ('mine').
 // `archived`: also show archived tasks ("כולל ארכיון"; server/src/services/taskArchive.js).
 export const EMPTY_FILTERS = {
   q: '', period: 'all', dateField: 'due_date', from: '', to: '', archived: false, who: '', whoId: '',
@@ -15,6 +15,7 @@ const ymd = (d) =>
 export function filterParams(f) {
   const params = {};
   if (f.q.trim()) params.q = f.q.trim();
+  if (f.whoId && f.who === 'assigned') params.assignee = f.whoId;
   if (f.whoId && f.who === 'created') params.creator = f.whoId;
   if (f.whoId && f.who === 'mine') params.mine = f.whoId;
   if (f.archived) params.archived = 'include';

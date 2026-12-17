@@ -9,8 +9,8 @@ import { useRecordingActive, openRecorder } from '../lib/activeRecording.js';
 // switching views; see taskFilters.js).
 const DATE_FIELDS = { due_date: 'תאריך יעד', created_at: 'תאריך יצירה', completed_at: 'תאריך ביצוע' };
 const PERIODS = { all: 'כל התאריכים', week: 'השבוע', month: 'החודש', range: 'בין תאריכים' };
-// By person: who opened the task, or who opened it or is responsible for it.
-const WHO = { '': 'כל הפותחים', created: 'נפתחו ע״י', mine: 'נפתחו ע״י או באחריות' };
+// By person: who is responsible for the task (its participants), who opened it, or either.
+const WHO = { '': 'כל האנשים', assigned: 'באחריות', created: 'נפתחו ע״י', mine: 'נפתחו ע״י או באחריות' };
 
 export default function TaskFilters() {
   const { filters, setFilters, user } = useAppContext();
@@ -31,6 +31,14 @@ export default function TaskFilters() {
   }, [text]);
 
   const set = (patch) => setFilters((f) => ({ ...f, ...patch }));
+  // "רק שלי" (Haim, 2026-12-17): one click shows only the tasks I'm responsible for; again to undo.
+  const onlyMine = filters.who === 'assigned' && !!filters.whoId && filters.whoId === meId;
+  async function toggleOnlyMine() {
+    if (onlyMine) return set({ who: '', whoId: '' });
+    // Inside Monday "who am I" is asked first if nobody was picked yet.
+    const me = user?.is_embed ? await ensureActingUser().catch(() => '') : meId;
+    if (me) set({ who: 'assigned', whoId: me });
+  }
   const active = filters.q || filters.period !== 'all' || filters.archived || filters.who;
   const field = 'border rounded-lg px-2 py-1.5 text-sm bg-white';
 
@@ -70,6 +78,17 @@ export default function TaskFilters() {
           ))}
         </select>
       )}
+      <button
+        type="button"
+        onClick={toggleOnlyMine}
+        aria-pressed={onlyMine}
+        title={onlyMine ? 'מציג רק משימות שבאחריותי — לחיצה מחזירה את כולן' : 'הצג רק משימות שאני אחראי/ת עליהן'}
+        className={`whitespace-nowrap px-3 py-1.5 rounded-lg text-sm font-medium border ${
+          onlyMine ? 'bg-blue-600 border-blue-600 text-white hover:bg-blue-500' : 'bg-white text-gray-700 hover:bg-gray-50'
+        }`}
+      >
+        👤 רק שלי
+      </button>
       <select
         value={filters.who}
         // Choosing a person filter starts with me (unless someone was already chosen).
@@ -82,7 +101,7 @@ export default function TaskFilters() {
           set({ who, whoId: me || '' });
         }}
         className={field}
-        title="סינון לפי מי שפתח את המשימה — או גם מי שאחראי עליה"
+        title="סינון לפי מי שאחראי על המשימה, מי שפתח אותה, או אחד מהשניים"
       >
         {Object.entries(WHO).map(([value, label]) => (
           <option key={value} value={value}>

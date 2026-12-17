@@ -78,6 +78,7 @@ router.get('/', async (req, res) => {
     params.push(status);
     where += ` AND t.status = $${params.length}`;
   }
+  // Also "באחריות" / "רק שלי" in the search bar.
   if (assignee) {
     params.push(assignee);
     where += ` AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = $${params.length})`;

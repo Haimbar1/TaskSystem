@@ -34,8 +34,11 @@ export default function TaskFilters() {
   const { filters, setFilters, user } = useAppContext();
   const [users, setUsers] = useState([]);
   const recActive = useRecordingActive();
+  // meetings that tasks were made from, for "כל הפגישות" (Haim, 2026-12-17: filter the Kanban by meeting)
+  const [meetings, setMeetings] = useState([]);
   useEffect(() => {
     api.getUsers().then(setUsers).catch(console.error);
+    api.getMeetings().then((list) => setMeetings(list.filter((m) => m.tasks > 0))).catch(() => {});
   }, []);
   // "Me": the logged-in person, or inside Monday whoever was picked in "מי את/ה?".
   const actingId = useActingUserId();
@@ -77,7 +80,7 @@ export default function TaskFilters() {
     setPickingMe(!me);
     set({ who: 'assigned', whoId: me || '' });
   }
-  const active = filters.q || filters.period !== 'all' || filters.archived || filters.who;
+  const active = filters.q || filters.period !== 'all' || filters.archived || filters.who || filters.meetingId;
   const field = 'border rounded-lg px-2 py-1.5 text-sm bg-white';
 
   return (
@@ -164,6 +167,21 @@ export default function TaskFilters() {
           {users.map((u) => (
             <option key={u.id} value={u.id}>
               {u.id === meId ? `אני (${u.name || u.email})` : u.name || u.email}
+            </option>
+          ))}
+        </select>
+      )}
+      {(meetings.length > 0 || filters.meetingId) && (
+        <select
+          value={filters.meetingId || ''}
+          onChange={(e) => set({ meetingId: e.target.value })}
+          className={`${field} max-w-[14rem] ${filters.meetingId ? 'bg-violet-100 border-violet-300' : ''}`}
+          title="רק המשימות שנוצרו מפגישה מסוימת"
+        >
+          <option value="">🗓 כל הפגישות</option>
+          {meetings.map((m) => (
+            <option key={m.id} value={m.id}>
+              {new Date(m.held_at || m.created_at).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric' })} · {m.title || 'ישיבה'} ({m.tasks_done}/{m.tasks})
             </option>
           ))}
         </select>

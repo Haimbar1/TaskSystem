@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { EMPTY_FILTERS } from '../taskFilters.js';
 import { api } from '../api.js';
 import { STATUS_COLOR_OPTIONS } from '../constants.js';
 import { useAppContext } from '../context/AppContext.jsx';
@@ -12,7 +14,13 @@ import TaskFormModal from './TaskFormModal.jsx';
 // `items`: the meeting's points; the ones not yet made into tasks are listed under the board.
 // `onCount(done, total)`: for the tab's label.
 export default function MeetingTasksTracker({ meetingId, meetingTitle, items, users, onGoToItems, onCount }) {
-  const { statuses, refreshKey } = useAppContext();
+  const { statuses, refreshKey, setFilters } = useAppContext();
+  const navigate = useNavigate();
+  // the big Kanban, showing only this meeting's tasks ("🗓 כל הפגישות" box in the search bar)
+  const openInKanban = () => {
+    setFilters({ ...EMPTY_FILTERS, meetingId: meetingId });
+    navigate('/kanban/status');
+  };
   const [tasks, setTasks] = useState(null);
   const [error, setError] = useState('');
   const [savingIds, setSavingIds] = useState([]);
@@ -165,7 +173,12 @@ export default function MeetingTasksTracker({ meetingId, meetingTitle, items, us
               );
             })}
           </div>
-          <p className="text-xs text-gray-500">גוררים משימה בין העמודות כדי לעדכן את הסטטוס · לחיצה כפולה פותחת אותה</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-gray-500">גוררים משימה בין העמודות כדי לעדכן את הסטטוס · לחיצה כפולה פותחת אותה</p>
+            <button type="button" onClick={openInKanban} className="text-sm text-teal-700 hover:underline">
+              פתח בקנבן הגדול, מסונן לפגישה הזו ←
+            </button>
+          </div>
         </>
       )}
 

@@ -153,6 +153,7 @@ export async function listMeetings(tenantId, q = '') {
   }
   const { rows } = await pool.query(
     `SELECT m.id, m.title, m.created_at, m.started_at, COALESCE(m.started_at, m.created_at) AS held_at, m.summary_sent_at, ${snippet},
+            m.recap->>'topic' AS recap_topic, (m.summary <> '' OR m.transcript <> '') AS has_text,
             (SELECT count(*) FROM meeting_participants p WHERE p.meeting_id = m.id)::int AS participants,
             (SELECT count(*) FROM meeting_action_items i WHERE i.meeting_id = m.id)::int AS items,
             (SELECT count(*) FROM meeting_action_items i WHERE i.meeting_id = m.id AND i.task_id IS NOT NULL)::int AS tasks,

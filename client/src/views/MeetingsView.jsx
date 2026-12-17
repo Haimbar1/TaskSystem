@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAppContext } from '../context/AppContext.jsx';
 import PageFrame from '../components/PageFrame.jsx';
@@ -96,6 +96,28 @@ export default function MeetingsView() {
     const t = setTimeout(() => api.getMeetings(q.trim()).then(setMeetings).catch((e) => setError(e.message)), q ? 300 : 0);
     return () => clearTimeout(t);
   }, [refreshKey, q]);
+
+  // The one-line AI recap under each meeting (Haim, 2026-12-17: "a summary of the summary, so I know
+  // which one to open"): the recap's topic. A meeting that has none yet gets it here, one at a time,
+  // newest first — the same recap as at the top of the meeting (POST /api/meetings/:id/recap).
+  const navigate = useNavigate();
+  const tried = useRef(new Set());
+  const [making, setMaking] = useState(null);
+  useEffect(() => {
+    if (!meetings || making) return;
+    const next = meetings.find((m) => !m.recap_topic && m.has_text && !tried.current.has(m.id));
+    if (!next) return;
+    tried.current.add(next.id);
+    setMaking(next.id);
+    api
+      .makeMeetingRecap(next.id)
+      .then((r) => setMeetings((list) => list.map((x) => (x.id === next.id ? { ...x, recap_topic: r.recap?.topic || '' } : x))))
+      .catch((e) => {
+        // no AI key / no credit: don't go on asking for every meeting
+        if (/ANTHROPIC|מפתח|credit|קרדיט/i.test(e.message || '')) meetings.forEach((m) => tried.current.add(m.id));
+      })
+      .finally(() => setMaking(null));
+  }, [meetings, making]);
 
   async function remove(m) {
     if (!window.confirm(`למחוק את הפגישה "${m.title || 'ישיבה'}"? משימות שנוצרו ממנה יישארו.`)) return;
@@ -197,15 +219,26 @@ export default function MeetingsView() {
               <div className="text-xs text-gray-500">
                 {new Date(m.held_at || m.created_at).toLocaleString('he-IL', { dateStyle: 'medium', timeStyle: 'short' })} · {m.participants} משתתפים
               </div>
+              {m.recap_topic ? (
+                <div className="text-sm text-gray-700 mt-1 max-w-2xl">✨ {m.recap_topic}</div>
+              ) : making === m.id ? (
+                <div className="text-xs text-violet-700 mt-1 animate-pulse">✨ מכין תקציר…</div>
+              ) : null}
               {m.snippet && <div className="text-xs text-gray-600 mt-1 max-w-xl">…{m.snippet}…</div>}
             </div>
             <div className="text-xs text-gray-600 flex flex-wrap items-center gap-3">
               {/* where the meeting's tasks stand ("📋 מעקב משימות" in the meeting) */}
               {m.tasks > 0 ? (
+                // straight to the meeting's tasks ("📋 מעקב משימות")
                 <span
-                  className="flex items-center gap-1.5"
-                  title={`${m.tasks_done} מתוך ${m.tasks} משימות בוצעו${m.tasks_overdue ? ` · ${m.tasks_overdue} באיחור` : ''}`}
+                  role="link"
+                  tabIndex={0}
+                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); navigate(`/meetings/${m.id}?tab=tasks`); }}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); navigate(`/meetings/${m.id}?tab=tasks`); } }}
+                  className="flex items-center gap-1.5 px-2 py-1 rounded-md border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-900 cursor-pointer"
+                  title={`${m.tasks_done} מתוך ${m.tasks} משימות בוצעו${m.tasks_overdue ? ` · ${m.tasks_overdue} באיחור` : ''} — לחיצה פותחת את מעקב המשימות`}
                 >
+                  <span>📋</span>
                   <span className="w-16 h-2 bg-gray-200 rounded-full overflow-hidden flex">
                     <span className="h-full bg-emerald-500" style={{ width: `${(m.tasks_done / m.tasks) * 100}%` }} />
                     {m.tasks_overdue > 0 && <span className="h-full bg-red-400" style={{ width: `${(m.tasks_overdue / m.tasks) * 100}%` }} />}
@@ -214,6 +247,7 @@ export default function MeetingsView() {
                     {m.tasks_done}/{m.tasks} בוצעו
                   </span>
                   {m.tasks_overdue > 0 && <span className="text-red-700">· {m.tasks_overdue} באיחור</span>}
+                  <span className="text-teal-700">←</span>
                 </span>
               ) : (
                 <span>{m.items ? `${m.items} נקודות, עוד לא נוצרו משימות` : 'אין משימות'}</span>

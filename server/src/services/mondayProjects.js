@@ -34,19 +34,64 @@ async function ensureColumn() {
   columnReady = true;
 }
 
+// The same business can have more than one tenants row (Haim, 2026-12-17: the board had to be
+// entered again and again — "never"): its row inside monday (embed) and its row from the portal.
+// A board saved on any of them counts for all: same portal business, same name, or the same
+// monday token in the vault. Found once, it is saved on this row too.
+const siblingsSql = `SELECT t.id, t.monday_projects_board_id AS board
+    FROM tenants t, tenants me
+   WHERE me.id = $1 AND t.id <> me.id AND t.monday_projects_board_id IS NOT NULL`;
+
 export async function getProjectsBoardId(tenantId) {
   await ensureColumn();
-  const { rows } = await pool.query('SELECT monday_projects_board_id FROM tenants WHERE id = $1', [tenantId]);
-  return rows[0]?.monday_projects_board_id || '';
+  const { rows } = await pool.query('SELECT * FROM tenants WHERE id = $1', [tenantId]);
+  const me = rows[0];
+  if (!me) return '';
+  if (me.monday_projects_board_id) return me.monday_projects_board_id;
+
+  let board = '';
+  const { rows: same } = await pool.query(
+    `${siblingsSql}
+       AND ((me.portal_tenant_id IS NOT NULL AND t.portal_tenant_id = me.portal_tenant_id)
+            OR lower(btrim(t.name)) = lower(btrim(me.name)))
+     ORDER BY t.id LIMIT 1`,
+    [tenantId]
+  ).catch(() => ({ rows: [] })); // portal_tenant_id may not exist yet (portalProvision.js)
+  board = same[0]?.board || '';
+  if (!board) {
+    const myToken = await mondayToken(tenantId).catch(() => '');
+    if (myToken) {
+      const { rows: others } = await pool.query(`${siblingsSql} ORDER BY t.id LIMIT 20`, [tenantId]);
+      for (const o of others) {
+        if ((await mondayToken(o.id).catch(() => '')) === myToken) {
+          board = o.board;
+          break;
+        }
+      }
+    }
+  }
+  if (board) await pool.query('UPDATE tenants SET monday_projects_board_id = $2 WHERE id = $1', [tenantId, board]);
+  return board || '';
 }
 
-// '' clears it. Returns an error message for anything but a board number.
+// '' clears it. Returns an error message for anything but a board number. Saved on the business's
+// other rows too (same portal business or same name), so it is entered once.
 export async function setProjectsBoardId(tenantId, value) {
   const id = String(value ?? '').trim();
   if (id && !/^\d{5,20}$/.test(id)) return 'מספר לוח לא תקין — מעתיקים אותו מכתובת הלוח במאנדיי (boards/<מספר>)';
   await ensureColumn();
   await pool.query('UPDATE tenants SET monday_projects_board_id = $2 WHERE id = $1', [tenantId, id || null]);
-  cache.delete(String(tenantId));
+  await pool
+    .query(
+      `UPDATE tenants t SET monday_projects_board_id = $2
+         FROM tenants me
+        WHERE me.id = $1 AND t.id <> me.id
+          AND ((me.portal_tenant_id IS NOT NULL AND t.portal_tenant_id = me.portal_tenant_id)
+               OR lower(btrim(t.name)) = lower(btrim(me.name)))`,
+      [tenantId, id || null]
+    )
+    .catch((err) => console.warn('[projects] saving the board on the other rows failed:', err?.message));
+  cache.clear();
   return null;
 }
 

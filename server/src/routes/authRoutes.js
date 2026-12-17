@@ -2,6 +2,7 @@ import { Router } from 'express';
 import passport from 'passport';
 import jwt from 'jsonwebtoken';
 import { pool } from '../db.js';
+import { getProjectsBoardId } from '../services/mondayProjects.js';
 import { provisionFromPortal } from '../portalProvision.js';
 import { userForEmbedToken, isEmbedUser, getEmbedToken } from '../embed.js';
 import { businessUser, cookieActingUser, setActingUserCookie } from '../services/auditLog.js';
@@ -210,7 +211,7 @@ router.get('/me', async (req, res) => {
       activeTenantName: rows[0]?.name || null,
       activePortalTenantId: rows[0]?.portal_tenant_id ?? null,
       // the "פרויקטים" screen has a monday board (services/mondayProjects.js)
-      hasProjectsBoard: Boolean(rows[0]?.monday_projects_board_id),
+      hasProjectsBoard: Boolean(rows[0]?.monday_projects_board_id) || Boolean(rows[0] && (await getProjectsBoardId(activeTenantId).catch(() => ''))),
       is_embed: isEmbedUser(req.user),
       // Inside Monday: who was picked in "מי את/ה?" on this device, if remembered.
       acting_user_id: isEmbedUser(req.user) ? (await businessUser(req.user.tenant_id, cookieActingUser(req)))?.id || null : null,

@@ -126,6 +126,27 @@ function NoteCell({ item, canEdit, onSaved }) {
   );
 }
 
+// How ready a project is, 0–1 (Haim, 2026-12-17: the projects are listed least ready first): each
+// item's station along monday's station order up to "תם ונשלם" (0 = the first station, 1 = done;
+// "פרויקט סגור" counts as done), averaged over the items. Items on hold or cancelled (stations after
+// "תם ונשלם") are left out; an item without a station counts as 0. null = nothing to count.
+function readiness(items, stations) {
+  const orders = Object.values(stations).map((s) => s.order).filter((o) => o != null && o < 999);
+  if (!orders.length) return null;
+  const doneLabel = Object.keys(stations).find((l) => /תם ונשלם/.test(l));
+  const done = doneLabel ? stations[doneLabel].order : Math.max(...orders);
+  const first = Math.min(...orders);
+  const span = Math.max(1, done - first);
+  const scores = [];
+  for (const it of items) {
+    const o = stations[it.station]?.order;
+    if (o == null) scores.push(0);
+    else if (o <= done) scores.push((o - first) / span);
+    else if (/סגור/.test(it.station)) scores.push(1);
+  }
+  return scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : null;
+}
+
 // A project's items by station, as one horizontal bar: a segment per station, its width its share
 // of the items, in monday's station order and colors (as the station tags). Hover = name + count.
 function StationBar({ items, stations }) {
@@ -246,10 +267,14 @@ export default function ProjectsView() {
 
   const visible = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return projects.filter((p) => {
-      if (!showEmpty && !p.items.length) return false;
-      return !s || p.name.toLowerCase().includes(s) || p.items.some((it) => it.name.toLowerCase().includes(s));
-    });
+    return projects
+      .filter((p) => {
+        if (!showEmpty && !p.items.length) return false;
+        return !s || p.name.toLowerCase().includes(s) || p.items.some((it) => it.name.toLowerCase().includes(s));
+      })
+      .map((p) => ({ ...p, ready: readiness(p.items, stations) }))
+      // least ready first; projects with nothing to count last
+      .sort((a, b) => (a.ready ?? 2) - (b.ready ?? 2) || a.name.localeCompare(b.name, 'he'));
   }, [data, q, showEmpty]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggle = (id) =>
@@ -347,14 +372,16 @@ export default function ProjectsView() {
                       className={`flex w-full flex-wrap items-center gap-2 px-3 py-2.5 text-right ${isOpen ? 'bg-teal-50' : 'bg-white hover:bg-gray-50'}`}
                     >
                       <span className="w-4 text-xs text-gray-400">{isOpen ? '▲' : '▼'}</span>
-                      <span className="min-w-[140px] text-sm font-semibold text-gray-800">{p.name}</span>
-                      {p.status && <Pill label={p.status} color={data.statusColors?.[p.status]} />}
-                      {data.scope === 'all' && p.group && <span className="text-xs text-gray-400">{p.group}</span>}
-                      <span className="text-xs text-gray-400">
+                      <span className="w-52 truncate text-sm font-semibold text-gray-800" title={p.name}>{p.name}</span>
+                      <span className="flex w-20">{p.status && <Pill label={p.status} color={data.statusColors?.[p.status]} />}</span>
+                      <span className="w-16 text-xs text-gray-400">
                         {p.items.length ? `${p.items.length} פריטים` : 'אין פריטים'}
                       </span>
-                      <span className="flex-1" />
                       <StationBar items={p.items} stations={stations} />
+                      <span className="w-9 text-xs tabular-nums text-gray-500" title="מוכנות: ממוצע התחנות של הפריטים בדרך ל״תם ונשלם״">
+                        {p.ready != null ? `${Math.round(p.ready * 100)}%` : ''}
+                      </span>
+                      {data.scope === 'all' && p.group && <span className="text-xs text-gray-400">{p.group}</span>}
                     </button>
                     {isOpen && (
                       <div className="border-t border-teal-100 bg-white px-3 pb-2">

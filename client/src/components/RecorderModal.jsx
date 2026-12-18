@@ -9,6 +9,7 @@ import { pickFromGoogleDrive } from '../lib/googleDrive.js';
 import { startRecordingJob } from '../lib/recordingJobs.js';
 import { setRecordingActive } from '../lib/activeRecording.js';
 import { backupChunk, clearRecordingBackup, findRecordingBackup } from '../lib/recordingBackup.js';
+import VoiceSampleButton from './VoiceSampleButton.jsx';
 
 // Record → questions → analysis → review.
 //  1. record (MediaRecorder; the audio is kept in memory until it's uploaded)
@@ -337,6 +338,11 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
   function recover(found = backup) {
     pieces.current = found.pieces;
     session.current = found.session;
+    // the participants ticked during that recording come back with it
+    try {
+      const kept = JSON.parse(localStorage.getItem(`rec-people:${found.session}`) || 'null');
+      if (kept) { setPicked(kept.picked || []); setGuests(kept.guests || []); }
+    } catch { /* nothing kept */ }
     startedAt.current = found.startedAt ? new Date(found.startedAt).toISOString() : null;
     uploaded.current = [];
     setSeconds(0);
@@ -451,6 +457,74 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
   }
 
   const togglePick = (id) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+  const [showPeople, setShowPeople] = useState(false); // the participants list while recording (folded)
+  const [voices, setVoices] = useState({}); // user id -> when their voice sample was saved
+  const [sampleOpen, setSampleOpen] = useState(null); // the user whose voice is being recorded now
+  useEffect(() => {
+    if (initialKind === 'tasks') return;
+    api.getVoices().then((list) => setVoices(Object.fromEntries(list.map((v) => [v.id, v.voice_at])))).catch(() => {});
+  }, []);
+  // the people ticked while recording are kept with the recording's backup (restored by recover())
+  useEffect(() => {
+    if (!session.current || recState === 'idle') return;
+    try { localStorage.setItem(`rec-people:${session.current}`, JSON.stringify({ picked, guests })); } catch { /* full: not kept */ }
+  }, [picked, guests, recState]);
+
+  // "מי משתתף?" — the people of the business as tick boxes and guests. Shown before the recording starts
+  // (Haim, 2026-12-18: "when I press record I can't say who is in the meeting"), while recording (folded),
+  // and again after "סיים" with whoever was already ticked.
+  // A ticked person (or a named guest) with no voice sample gets "🎙 הקלט קול" to record one on the spot —
+  // not while the meeting itself is recording (one microphone). A person's sample is saved for every meeting
+  // (only their own, unless an admin); a guest's goes with this meeting only.
+  const canRecordAll = user?.role === 'admin' || user?.is_super_admin || user?.is_embed;
+  const sampleNow = recState === 'idle';
+  const participantsPicker = (label) => (
+    <div className="text-sm text-right">
+      <div className="text-gray-700 mb-1">{label}</div>
+      <div className="max-h-56 overflow-y-auto border rounded p-2 grid grid-cols-2 gap-1">
+        {users.map((u) => {
+          const missing = picked.includes(u.id) && !voices[u.id];
+          return (
+            <div key={u.id} className={missing && sampleOpen === u.id ? 'col-span-2' : ''}>
+              <div className="flex items-center gap-1.5 text-sm flex-wrap">
+                <label className="flex items-center gap-1.5">
+                  <input type="checkbox" checked={picked.includes(u.id)} onChange={() => togglePick(u.id)} />
+                  <span>{u.name}</span>
+                </label>
+                {!u.phone && <span className="text-xs text-amber-600">אין טלפון</span>}
+                {picked.includes(u.id) && voices[u.id] && <span className="text-xs text-emerald-700" title="יש דגימת קול — יזוהה לפי הקול">🗣️✓</span>}
+                {missing && sampleNow && (canRecordAll || u.id === user?.id) && (
+                  <VoiceSampleButton
+                    name={u.name}
+                    onOpenChange={(open) => setSampleOpen((cur) => (open ? u.id : cur === u.id ? null : cur))}
+                    onSave={async (b64) => {
+                      await api.saveVoice(u.id, b64, 'audio/wav');
+                      setVoices((v) => ({ ...v, [u.id]: new Date().toISOString() }));
+                    }}
+                  />
+                )}
+                {missing && !(canRecordAll || u.id === user?.id) && <span className="text-xs text-gray-400" title="רק הוא עצמו או מנהל יכולים להקליט את הקול שלו">אין דגימת קול</span>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {guests.map((g, i) => (
+        <div key={i} className="mt-1 space-y-1">
+          <div className="flex gap-1 items-center">
+            <input placeholder="שם האורח" value={g.name} onChange={(e) => setGuests(guests.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} className="flex-1 border rounded px-2 py-1 text-sm" />
+            <input placeholder="טלפון" dir="ltr" value={g.phone} onChange={(e) => setGuests(guests.map((x, j) => (j === i ? { ...x, phone: e.target.value } : x)))} className="w-32 border rounded px-2 py-1 text-sm" />
+            {g.voice && <span className="text-xs text-emerald-700" title="יש דגימת קול לישיבה הזו">🗣️✓</span>}
+          </div>
+          {g.name.trim() && !g.voice && sampleNow && (
+            <VoiceSampleButton name={g.name.trim()} onSave={async (b64) => setGuests((all) => all.map((x, j) => (j === i ? { ...x, voice: b64 } : x)))} />
+          )}
+        </div>
+      ))}
+      <button type="button" onClick={() => setGuests([...guests, { name: '', phone: '' }])} className="text-sm text-teal-700 hover:underline mt-1">+ אורח מחוץ למערכת</button>
+    </div>
+  );
+  const peopleCount = picked.length + guests.filter((g) => g.name.trim()).length;
 
   if (minimized && (recState !== 'idle' || waiting)) {
     return (
@@ -523,7 +597,19 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
                   <p>בסוף ההקלטה תוכלו לבדוק ולשנות הכול לפני שהמשימה נוצרת.</p>
                 </div>
               ) : (
-                <p className="text-sm text-gray-600 text-right">הקליטו את הפגישה. אחרי ההקלטה נשאל מי השתתף, ותקבלו סיכום ותמלול.</p>
+                <>
+                  <p className="text-sm text-gray-600 text-right">הקליטו את הפגישה ותקבלו סיכום ותמלול. סמנו כבר עכשיו מי משתתף — כך המערכת יודעת מי מדבר בתמלול (אפשר גם לסמן בסוף).</p>
+                  {recState === 'idle'
+                    ? participantsPicker('מי משתתף בישיבה?')
+                    : (
+                      <div className="text-right">
+                        <button type="button" onClick={() => setShowPeople((v) => !v)} className="text-sm text-teal-700 hover:underline">
+                          👥 משתתפים ({peopleCount}) {showPeople ? '▲' : '▼'}
+                        </button>
+                        {showPeople && <div className="mt-1">{participantsPicker('מי משתתף? (אפשר להוסיף מי שהצטרף)')}</div>}
+                      </div>
+                    )}
+                </>
               )}
               <div className="text-3xl font-mono text-gray-800">{fmt(seconds)}</div>
               {recState === 'recording' && !interrupted && <div className="text-red-600 text-sm animate-pulse">● מקליט</div>}
@@ -581,25 +667,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
                       <VoiceInput onText={(t) => setTitle((v) => appendSpoken(v, t))} />
                     </div>
                   </label>
-                  <div className="text-sm">
-                    <div className="text-gray-700 mb-1">מי השתתף? (יקבלו את הסיכום בוואטסאפ)</div>
-                    <div className="max-h-40 overflow-y-auto border rounded p-2 grid grid-cols-2 gap-1">
-                      {users.map((u) => (
-                        <label key={u.id} className="flex items-center gap-1.5 text-sm">
-                          <input type="checkbox" checked={picked.includes(u.id)} onChange={() => togglePick(u.id)} />
-                          <span>{u.name}</span>
-                          {!u.phone && <span className="text-xs text-amber-600">אין טלפון</span>}
-                        </label>
-                      ))}
-                    </div>
-                    {guests.map((g, i) => (
-                      <div key={i} className="flex gap-1 mt-1">
-                        <input placeholder="שם האורח" value={g.name} onChange={(e) => setGuests(guests.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} className="flex-1 border rounded px-2 py-1 text-sm" />
-                        <input placeholder="טלפון" dir="ltr" value={g.phone} onChange={(e) => setGuests(guests.map((x, j) => (j === i ? { ...x, phone: e.target.value } : x)))} className="w-32 border rounded px-2 py-1 text-sm" />
-                      </div>
-                    ))}
-                    <button type="button" onClick={() => setGuests([...guests, { name: '', phone: '' }])} className="text-sm text-teal-700 hover:underline mt-1">+ אורח מחוץ למערכת</button>
-                  </div>
+                  {participantsPicker(peopleCount ? 'מי השתתף? (סומנו בתחילת ההקלטה — אפשר לתקן; יקבלו את הסיכום בוואטסאפ)' : 'מי השתתף? (יקבלו את הסיכום בוואטסאפ)')}
                 </>
               )}
 

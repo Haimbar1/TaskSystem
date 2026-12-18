@@ -1,6 +1,6 @@
 import { pool } from '../db.js';
 import { transcribe, analyze, matchUser } from './aiClient.js';
-import { speakersForMeeting } from './voiceSamples.js';
+import { speakersForMeeting, MAX_SPEAKERS } from './voiceSamples.js';
 import { getTranscript, readAudio, saveTranscript, finishUpload, getMeeting, replaceParticipants, replaceItems, parseStartedAt } from './meetings.js';
 
 export class HttpError extends Error {
@@ -29,6 +29,13 @@ export async function analyzeUploads({ tenantId, creatorId, ids, fileGroups, mim
           console.warn('[voices] could not read the voice samples:', err?.message || err);
           return [];
         });
+        // a guest's sample, recorded in the recording window for this meeting only (Haim, 2026-12-18)
+        for (const p of participants) {
+          const name = String(p.name || '').trim();
+          if (p.user_id || !name || typeof p.voice !== 'string' || !/^[A-Za-z0-9+/=]{1000,}$/.test(p.voice)) continue;
+          if (speakers.length >= MAX_SPEAKERS || speakers.some((s) => s.name === name)) continue;
+          speakers.push({ name, dataUrl: `data:audio/wav;base64,${p.voice}` });
+        }
       }
       const t0 = Date.now();
       console.log(`[recording] transcribing piece ${ids.indexOf(id) + 1}/${ids.length} (${Math.round(audio.length / 1024)} KB, ${speakers?.length || 0} voices)`);

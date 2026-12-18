@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { pool } from '../db.js';
 import { requireActor } from '../services/auditLog.js';
 import { resolveCreatorId, createTaskRecord } from '../services/taskCreate.js';
-import { transcribe, formatTranscriptPart, makeInfographic, makeRecap, MissingKeyError } from '../services/aiClient.js';
+import { transcribe, formatTranscriptPart, nameSpeakers, makeInfographic, makeRecap, MissingKeyError } from '../services/aiClient.js';
 import { createHash } from 'node:crypto';
 import { analyzeUploads } from '../services/recordingAnalysis.js';
 import { enqueueRecordingJob, getRecordingJob, listOpenRecordingJobs, processRecordingJob, requeueRecordingJob, dismissRecordingJobs } from '../services/recordingJobs.js';
@@ -152,6 +152,22 @@ router.post('/:id/format-transcript', async (req, res) => {
       if (before !== m.transcript_formatted) await saveFormattedPart(req.tenantId, m.id, 0, before);
     }
     await saveFormattedPart(req.tenantId, m.id, part, out);
+    // the last piece: anyone still "משתתף א/ב…" is named from the whole meeting (who is asked and answers)
+    if (part === parts.length - 1) {
+      const names = m.participants.map((p) => p.name).filter(Boolean);
+      const done = await getMeeting(req.tenantId, m.id);
+      const renamed = await nameSpeakers(req.tenantId, done?.transcript_formatted || '', names);
+      if (renamed.length) {
+        const text = done.transcript_formatted
+          .split('\n')
+          .map((l) => {
+            const r = renamed.find(([from]) => l.startsWith(`${from} || `));
+            return r ? `${r[1]}${l.slice(r[0].length)}` : l;
+          })
+          .join('\n');
+        await saveFormattedPart(req.tenantId, m.id, 0, text);
+      }
+    }
     res.json({ done: part === parts.length - 1, part, total: parts.length });
   } catch (err) {
     console.error('POST /api/meetings/:id/format-transcript failed:', err);

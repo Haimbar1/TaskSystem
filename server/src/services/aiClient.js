@@ -418,7 +418,8 @@ export async function formatTranscriptPart(tenantId, text, { participants = [], 
     '3. אל תשנה, אל תקצר, אל תוסיף ואל תתרגם מילים. רק פיסוק, ירידות שורה ושם הדובר. תקן רק סימני פיסוק ורווחים.',
     '4. זהה דוברים לפי התוכן. הכלל החשוב: כשמישהו פונה למישהו בשם ("חיים, מה אתה אומר?", "תודה דנה") — מי שעונה מיד אחריו הוא בעל השם הזה; ומרגע שזיהית אדם, הקול שלו (אותה תווית קול) הוא אותו אדם בכל מקום אחר בקטע, גם בלי שפונים אליו. זהה גם לפי: מי שמציג את עצמו, מי שמדבר על עצמו בשמו, מי שעונה לשאלה שהופנתה אליו. שים לב: מי שאומר את השם הוא לא בעל השם — הוא פונה אליו. אם ברור מי מדבר, כתוב את שמו האמיתי' + (participants.length ? ` (המשתתפים הידועים: ${participants.join(', ')})` : '') + '. אם לא ברור, כתוב "משתתף א", "משתתף ב", "משתתף ג" וכן הלאה, ואותה תווית לאותו אדם לאורך כל התמלול.',
     knownSpeakers.length ? `דוברים שכבר זוהו בקטעים הקודמים (השתמש באותן תוויות לאותם אנשים, והוסף חדשות רק למי שחדש): ${knownSpeakers.join(', ')}.` : '',
-    '5. אם אי אפשר לדעת שיש כמה דוברים, כתוב הכל כ"משתתף א". אל תנחש שמות. שורת כותרת שמתחילה ב-"===" או "[תורגם" השאר כמו שהיא בשורה נפרדת בלי "||".',
+    participants.length ? '4א. השתדל תמיד לשייך כל דובר לאחד המשתתפים הידועים, כמו אדם שמקשיב לישיבה: מי שפונים אליו בשם ועונה, מי שמדבר על עצמו ("אני אסיים את המטבח" אחרי "רותם עובד על המטבח"), מי שמנהל את הישיבה ומחלק משימות, מין הדובר לפי הפעלים בעברית (אני חושבת / אני חושב), ומי שנשאל "מה דעתך". כשרוב הסימנים מצביעים על משתתף מסוים — כתוב את שמו, גם בלי ודאות מלאה. "משתתף א" וכו׳ רק לדובר שאין עליו שום סימן.' : '',
+    '5. אם אי אפשר לדעת שיש כמה דוברים, כתוב הכל כ"משתתף א". אל תמציא שמות שאינם ברשימת המשתתפים או בתמלול. שורת כותרת שמתחילה ב-"===" או "[תורגם" השאר כמו שהיא בשורה נפרדת בלי "||".',
     '6. אם בקטע הזה התברר מי הוא דובר שבקטעים הקודמים נקרא "משתתף א" / "משתתף ב" וכו׳ (למשל פנו אליו בשם וזה אותו קול), הוסף בסוף שורה לכל אחד: @@ משתתף א = השם. אחרת אל תוסיף שורות כאלה.',
     '7. החזר את התוצאה בלבד, בלי הסברים והקדמות.',
   ].filter(Boolean).join('\n');
@@ -433,4 +434,47 @@ export async function formatTranscriptPart(tenantId, text, { participants = [], 
   const out = (data.content || []).map((c) => c.text || '').join('').trim();
   if (!out) throw new Error('סידור התמלול חזר ריק, נסו שוב');
   return out;
+}
+
+// After the whole transcript is laid out (Haim, 2026-12-18 — "work out who speaks from how the discussion
+// goes, always"): speakers still called "משתתף א/ב/ג" are named from the whole meeting at once — who is
+// addressed by name and answers, who talks about themselves, who runs the meeting, the Hebrew gender of the
+// verbs. -> [[label, name]] for the labels it could name (a name only from `participants`); [] when unsure.
+export async function nameSpeakers(tenantId, formatted, participants = []) {
+  const labels = [...new Set((formatted.match(/^משתתף [א-ת]{1,2}(?= \|\| )/gm) || []))];
+  if (!labels.length || !participants.length) return [];
+  const key = await getVaultSecret(tenantId, 'ANTHROPIC_API_KEY', { accept: (k) => k.startsWith('sk-ant-') });
+  if (!key) return [];
+  const system = [
+    'קיבלת תמלול של ישיבה בשורות "דובר || טקסט". חלק מהדוברים לא זוהו ונקראים ' + labels.join(', ') + '.',
+    `המשתתפים בישיבה: ${participants.join(', ')}.`,
+    'קרא את כל הישיבה, כמו אדם שהיה בחדר, וקבע מי הוא כל דובר שלא זוהה: מי שפונים אליו בשם ("רותם, מה דעתך?") ועונה מיד אחרי כן; מי שמדבר על עצמו בהקשר שמזהה אותו; מי שמנהל את הישיבה ומחלק משימות; מין הדובר לפי הפעלים (חושבת / חושב); מי שהוזכר כאחראי על נושא ומדבר עליו בגוף ראשון. שים לב: מי שאומר שם פונה לאחר, הוא לא בעל השם.',
+    'החזר שורה לכל דובר שאפשר לזהות, בפורמט: משתתף א = השם (שם מתוך רשימת המשתתפים בדיוק). שני דוברים שונים לא יקבלו אותו שם. דובר שאין עליו סימנים — אל תחזיר לו שורה. בלי שום הסבר.',
+  ].join('\n');
+  try {
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({ model: SUMMARY_MODEL, max_tokens: 300, system, messages: [{ role: 'user', content: formatted.slice(0, 150000) }] }),
+      signal: AbortSignal.timeout(90000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error?.message || res.status);
+    const text = (data.content || []).map((c) => c.text || '').join('');
+    // a participant already named in the transcript isn't given to another voice
+    const used = new Set(participants.filter((p) => new RegExp(`^${p.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\|\\| `, 'm').test(formatted)));
+    const out = [];
+    for (const line of text.split('\n')) {
+      const m = line.match(/^\s*(משתתף [א-ת]{1,2})\s*=\s*(.{1,40}?)\s*$/);
+      if (!m || !labels.includes(m[1])) continue;
+      const name = participants.find((p) => p.trim() === m[2].trim());
+      if (!name || used.has(name)) continue;
+      used.add(name);
+      out.push([m[1], name.trim()]);
+    }
+    return out;
+  } catch (err) {
+    console.warn('[transcript] naming the speakers failed:', err?.message || err);
+    return [];
+  }
 }

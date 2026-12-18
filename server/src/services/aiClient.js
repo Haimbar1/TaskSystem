@@ -58,13 +58,15 @@ export async function transcribe(tenantId, buffer, mime = 'audio/webm', opts = {
   const ext = /mp4|m4a|aac/.test(mime) ? 'm4a' : /mpeg|mp3/.test(mime) ? 'mp3' : /ogg/.test(mime) ? 'ogg' : /wav/.test(mime) ? 'wav' : 'webm';
   const startedAt = Date.now();
   if (opts.diarize && DIARIZE_MODEL && Date.now() > diarizeSlowUntil) {
-    // Separating speakers by voice gets one shared budget (90s), so Whisper still has its time inside the
-    // function's 300s limit. A timeout = the model is slow now: no second try, and the next pieces on this
-    // instance go straight to Whisper for 20 minutes (a stuck 3-minute meeting, 2026-12-12).
-    const until = Date.now() + 90000;
-    const tryVoice = (speakers) => transcribeByVoice(key, buffer, mime, ext, speakers, until - Date.now()).catch((err) => {
+    // Separating speakers by voice gets one shared budget, and Whisper still has ~100s after it inside the
+    // function's 300s limit. 90s was too little: a 12-minute piece takes the model ~2 minutes, so it timed
+    // out on almost every meeting (seen 2026-12-17) and the voices were never told apart — now 170s. A piece
+    // starts in a fresh run when the run is already late (recordingAnalysis.js), so each piece has its time.
+    // Two time-outs in a row = the model is stuck now: Whisper only, for 10 minutes on this instance.
+    const until = Date.now() + 170000;
+    const tryVoice = (speakers) => transcribeByVoice(key, buffer, mime, ext, speakers, until - Date.now(), opts.onClips).then((t) => { diarizeTimeouts = 0; return t; }).catch((err) => {
       const timedOut = err?.name === 'TimeoutError' || err?.name === 'AbortError' || /timeout|aborted/i.test(String(err?.message));
-      if (timedOut) diarizeSlowUntil = Date.now() + 20 * 60000;
+      if (timedOut && ++diarizeTimeouts >= 2) { diarizeSlowUntil = Date.now() + 10 * 60000; diarizeTimeouts = 0; }
       console.warn('[transcribe] by voice failed' + (speakers?.length ? ' (with samples)' : '') + ':', err?.message || err);
       return timedOut ? 'TIMEOUT' : null;
     });
@@ -124,8 +126,11 @@ export async function transcribe(tenantId, buffer, mime = 'audio/webm', opts = {
 // its own random tag: the same tag = the same voice; the same person in another piece has another tag
 // (formatTranscriptPart then names the voices from what is said — who is addressed by name, who answers).
 let diarizeSlowUntil = 0;
+let diarizeTimeouts = 0;
 
-export async function transcribeByVoice(key, buffer, mime, ext, speakers = [], budgetMs = 90000) {
+// onClips(clips): for learning voices from the meeting (Haim, 2026-12-18) — per voice that isn't a known
+// sample, its longest uninterrupted turn (4 s or more): [{ tag: "A-x7k", start, end }] in seconds.
+export async function transcribeByVoice(key, buffer, mime, ext, speakers = [], budgetMs = 170000, onClips = null) {
   const form = new FormData();
   form.append('file', new Blob([buffer], { type: mime }), `recording.${ext}`);
   form.append('model', DIARIZE_MODEL);
@@ -141,7 +146,7 @@ export async function transcribeByVoice(key, buffer, mime, ext, speakers = [], b
     method: 'POST',
     headers: { Authorization: `Bearer ${key}` },
     body: form,
-    signal: AbortSignal.timeout(Math.max(5000, Math.min(budgetMs, 90000))),
+    signal: AbortSignal.timeout(Math.max(5000, Math.min(budgetMs, 170000))),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
@@ -153,9 +158,22 @@ export async function transcribeByVoice(key, buffer, mime, ext, speakers = [], b
     const text = String(seg.text || '').trim();
     if (!text) continue;
     const who = String(seg.speaker ?? '?').trim().slice(0, 60) || '?';
+    const start = Number(seg.start);
+    const end = Number(seg.end);
     const last = turns[turns.length - 1];
-    if (last && last.who === who) last.text += ` ${text}`;
-    else turns.push({ who, text });
+    if (last && last.who === who) {
+      last.text += ` ${text}`;
+      if (Number.isFinite(end)) last.end = end;
+    } else turns.push({ who, text, start, end });
+  }
+  if (onClips) {
+    const best = {};
+    for (const t of turns) {
+      if (known.has(t.who) || t.who === '?' || !Number.isFinite(t.start) || !Number.isFinite(t.end)) continue;
+      const len = t.end - t.start;
+      if (len >= 4 && (!best[t.who] || len > best[t.who].end - best[t.who].start)) best[t.who] = { tag: `${t.who}-${tag}`, start: t.start, end: t.end };
+    }
+    try { onClips(Object.values(best)); } catch { /* learning is a bonus, never breaks the transcript */ }
   }
   // a known voice: "[קול: <name>]" — the same in every piece and every meeting; others "[קול A-tag]"
   return turns.map((t) => `${known.has(t.who) ? `[קול: ${t.who}]` : `[קול ${t.who}-${tag}]`} ${collapseRepeats(t.text)}`).join('\n');
@@ -411,7 +429,7 @@ export async function formatTranscriptPart(tenantId, text, { participants = [], 
   if (!key) throw new MissingKeyError('חסר מפתח ANTHROPIC_API_KEY בפורטל (מזהים וחיבורים) לסידור התמלול');
   const system = [
     'קיבלת קטע מתמלול של ישיבה (תמלול אוטומטי). סדר אותו לקריאה נוחה וזהה מי מדבר.',
-    'אם בתמלול יש תוויות כמו "[קול A-x7k]": הן הופרדו לפי הקול עצמו. אותה תווית = אותו אדם (אותו קול) לכל אורך הקטע, ותווית שונה = אדם אחר. התוויות מתחילות מחדש בכל חלק של ההקלטה (הסיומת אחרי המקף שונה), כך שאותו אדם יכול להופיע בחלקים שונים בתוויות שונות — שייך אותן לפי התוכן. אל תכתוב את התוויות עצמן בתוצאה, רק שמות. תווית עם שם, כמו "[קול: חיים בר]", היא אדם שזוהה בוודאות לפי דגימת הקול שלו — כתוב את השם הזה בדיוק, ואל תשנה אותו גם אם נדמה לך אחרת מהתוכן.',
+    'אם בתמלול יש תוויות כמו "[קול A-x7k]": הן הופרדו לפי הקול עצמו. אותה תווית = אותו אדם (אותו קול) לכל אורך הקטע, ותווית שונה = אדם אחר. התוויות מתחילות מחדש בכל חלק של ההקלטה (הסיומת אחרי המקף שונה), כך שאותו אדם יכול להופיע בחלקים שונים בתוויות שונות — שייך אותן לפי התוכן. אל תכתוב את התוויות עצמן בתוצאה, רק שמות. תווית עם שם, כמו "[קול: חיים בר]", היא אדם שזוהה בוודאות לפי דגימת הקול שלו — כתוב את השם הזה בדיוק, ואל תשנה אותו גם אם נדמה לך אחרת מהתוכן. דגימת הקול קובעת מעל כל ניחוש מהשיחה: את השם הזה לעולם אל תיתן לקול אחר (תווית אחרת), גם אם מהשיחה נראה שזה הוא.',
     'כללים:',
     '1. החזר שורות בלבד, כל שורה בפורמט: שם הדובר || הטקסט שאמר. (שני קווים אנכיים עם רווחים משני הצדדים).',
     '2. חלק לפסקאות הגיוניות: כל החלפת דובר היא שורה חדשה, ודובר שמדבר הרבה מתחלק לכמה שורות לפי נושאים (3 עד 5 משפטים בשורה).',
@@ -421,7 +439,8 @@ export async function formatTranscriptPart(tenantId, text, { participants = [], 
     participants.length ? '4א. השתדל תמיד לשייך כל דובר לאחד המשתתפים הידועים, כמו אדם שמקשיב לישיבה: מי שפונים אליו בשם ועונה, מי שמדבר על עצמו ("אני אסיים את המטבח" אחרי "רותם עובד על המטבח"), מי שמנהל את הישיבה ומחלק משימות, מין הדובר לפי הפעלים בעברית (אני חושבת / אני חושב), ומי שנשאל "מה דעתך". כשרוב הסימנים מצביעים על משתתף מסוים — כתוב את שמו, גם בלי ודאות מלאה. "משתתף א" וכו׳ רק לדובר שאין עליו שום סימן.' : '',
     '5. אם אי אפשר לדעת שיש כמה דוברים, כתוב הכל כ"משתתף א". אל תמציא שמות שאינם ברשימת המשתתפים או בתמלול. שורת כותרת שמתחילה ב-"===" או "[תורגם" השאר כמו שהיא בשורה נפרדת בלי "||".',
     '6. אם בקטע הזה התברר מי הוא דובר שבקטעים הקודמים נקרא "משתתף א" / "משתתף ב" וכו׳ (למשל פנו אליו בשם וזה אותו קול), הוסף בסוף שורה לכל אחד: @@ משתתף א = השם. אחרת אל תוסיף שורות כאלה.',
-    '7. החזר את התוצאה בלבד, בלי הסברים והקדמות.',
+    '7. לכל תווית קול בלי שם (כמו "[קול A-x7k]") שקבעת לפי השיחה שהיא אחד המשתתפים הידועים, הוסף בסוף שורה: ## A-x7k = השם (השם בדיוק כמו ברשימת המשתתפים). רק כשהסימנים בשיחה ברורים (פנו אליו בשם והוא ענה, הוא דיבר על עצמו בשמו) — זה משמש ללמידת הקול שלו לפגישות הבאות, אז אל תוסיף שורה כזו מניחוש.',
+    '8. החזר את התוצאה בלבד, בלי הסברים והקדמות.',
   ].filter(Boolean).join('\n');
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
@@ -440,8 +459,10 @@ export async function formatTranscriptPart(tenantId, text, { participants = [], 
 // goes, always"): speakers still called "משתתף א/ב/ג" are named from the whole meeting at once — who is
 // addressed by name and answers, who talks about themselves, who runs the meeting, the Hebrew gender of the
 // verbs. -> [[label, name]] for the labels it could name (a name only from `participants`); [] when unsure.
-export async function nameSpeakers(tenantId, formatted, participants = []) {
+export async function nameSpeakers(tenantId, formatted, participants = [], voiceNamed = []) {
   const labels = [...new Set((formatted.match(/^משתתף [א-ת]{1,2}(?= \|\| )/gm) || []))];
+  // names recognized by a voice sample are final (Haim, 2026-12-18): never given to another speaker
+  participants = participants.filter((p) => !voiceNamed.includes(p.trim()));
   if (!labels.length || !participants.length) return [];
   const key = await getVaultSecret(tenantId, 'ANTHROPIC_API_KEY', { accept: (k) => k.startsWith('sk-ant-') });
   if (!key) return [];

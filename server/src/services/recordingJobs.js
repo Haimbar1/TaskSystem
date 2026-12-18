@@ -1,7 +1,7 @@
 import { pool } from '../db.js';
 import { MissingKeyError } from './aiClient.js';
 import { ensureMeetingTables } from './meetings.js';
-import { analyzeUploads } from './recordingAnalysis.js';
+import { analyzeUploads, ContinueLater } from './recordingAnalysis.js';
 
 // Recordings processed by the server on its own (Haim, 2026-12-05): once the audio is uploaded the browser
 // can be closed — the server transcribes every piece, summarizes, and creates the meeting with the action
@@ -78,7 +78,8 @@ async function claim(id) {
 }
 
 // Runs one job to the end (or to its failure). Returns the job's state.
-export async function processRecordingJob(id) {
+// runStartedAt: when this function run began (the cron runs several jobs in one run).
+export async function processRecordingJob(id, runStartedAt = Date.now()) {
   await ensure();
   const job = await claim(id);
   if (!job) {
@@ -100,11 +101,18 @@ export async function processRecordingJob(id) {
       participants: p.participants || [],
       noTasks: p.no_tasks,
       startedAt: p.started_at,
+      runStartedAt,
     });
     console.log(`[recording] job ${id}: done`);
     await pool.query(`UPDATE recording_jobs SET state = 'done', error = '', meeting_id = $2, locked_until = NULL, updated_at = now() WHERE id = $1`, [id, out.meeting.id]);
     return 'done';
   } catch (err) {
+    if (err instanceof ContinueLater) {
+      // not a failure: this run is out of time; the next run (the cron, within a minute) goes on from here
+      console.log(`[recording] job ${id}: ${err.message}`);
+      await pool.query(`UPDATE recording_jobs SET state = 'queued', attempts = GREATEST(attempts - 1, 0), locked_until = NULL, updated_at = now() WHERE id = $1`, [id]);
+      return 'later';
+    }
     console.error('recording job failed:', id, err);
     // a missing key, no speech or lost audio won't fix itself; anything else (a timeout, a busy AI) is tried again
     const final = err instanceof MissingKeyError || [400, 422].includes(err.status) || job.attempts >= MAX_ATTEMPTS;
@@ -150,7 +158,9 @@ export async function processDueRecordingJobs(budgetMs = 240000) {
       `SELECT id FROM recording_jobs WHERE state = 'queued' OR (state = 'running' AND locked_until < now()) ORDER BY created_at LIMIT 1`
     );
     if (!rows[0]) break;
-    done.push({ id: rows[0].id, state: await processRecordingJob(rows[0].id) });
+    const state = await processRecordingJob(rows[0].id, started);
+    done.push({ id: rows[0].id, state });
+    if (state === 'later') break; // this run is out of time: the next cron run takes it on
   }
   return done;
 }

@@ -128,6 +128,14 @@ export const api = {
   // Meetings and voice notes (server/src/routes/meetingRoutes.js). created_by is only used inside an
   // embed, where the shared login needs to be told who is acting.
   getMeetings: (q = '') => request(`/api/meetings${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  // learning a voice from a meeting: the piece's audio (a Blob), and the cut 16kHz WAV sent back
+  meetingVoiceClipAudio: async (id, clipId) => {
+    const actingUser = getActingUserId();
+    const res = await fetch(`${API_URL}/api/meetings/${id}/voice-clips/${clipId}/audio`, { credentials: 'include', headers: actingUser ? { 'X-Acting-User': actingUser } : {} });
+    if (!res.ok) throw new Error(`API error ${res.status}`);
+    return res.blob();
+  },
+  learnMeetingVoice: (id, clipId, audio_base64) => request(`/api/meetings/${id}/voice-clips/${clipId}/learn`, { method: 'POST', body: JSON.stringify({ audio_base64 }) }),
   formatMeetingTranscript: (id, part) => request(`/api/meetings/${id}/format-transcript`, { method: 'POST', body: JSON.stringify({ part }) }),
   getMeeting: (id) => request(`/api/meetings/${id}`),
   updateMeeting: (id, data) => request(`/api/meetings/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),

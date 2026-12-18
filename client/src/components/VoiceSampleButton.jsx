@@ -6,16 +6,20 @@ import { useEffect, useRef, useState } from 'react';
 export const SAMPLE_SECONDS = 8;
 export const SAMPLE_SENTENCE = 'שלום, קוראים לי ___. אני מקליט/ה את הקול שלי כדי שהמערכת תזהה אותי בפגישות. היום יום יפה, ואנחנו ממשיכים לעבוד יחד.';
 
-export async function toWav16k(blob) {
+// cut: { from, to } in seconds — only that stretch of the audio (learning a voice from a meeting recording)
+export async function toWav16k(blob, cut = null) {
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
   const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
   ctx.close?.();
   const rate = 16000;
-  const off = new OfflineAudioContext(1, Math.ceil(decoded.duration * rate), rate);
+  const from = cut ? Math.max(0, Math.min(cut.from, decoded.duration)) : 0;
+  const to = cut ? Math.max(from, Math.min(cut.to, decoded.duration)) : decoded.duration;
+  if (to - from < 1) throw new Error('הקטע קצר מדי');
+  const off = new OfflineAudioContext(1, Math.ceil((to - from) * rate), rate);
   const src = off.createBufferSource();
   src.buffer = decoded;
   src.connect(off.destination);
-  src.start();
+  src.start(0, from, to - from);
   const pcm = (await off.startRendering()).getChannelData(0);
   const buf = new ArrayBuffer(44 + pcm.length * 2);
   const v = new DataView(buf);

@@ -58,7 +58,24 @@ CREATE TABLE IF NOT EXISTS meeting_transcripts (
   tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
   transcript TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);`;
+);
+-- Learning voices from meetings (Haim, 2026-12-18): per voice of a piece that has no sample, its longest
+-- turn. When the transcript is laid out and that voice turns out to be a participant with no voice sample,
+-- user_id is set and the browser cuts those seconds from the piece's audio (kept until then, at most a week)
+-- and saves them as that person's sample.
+CREATE TABLE IF NOT EXISTS meeting_voice_clips (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  upload_id UUID NOT NULL,
+  meeting_id UUID REFERENCES meetings(id) ON DELETE CASCADE,
+  tag TEXT NOT NULL,
+  start_s REAL NOT NULL,
+  end_s REAL NOT NULL,
+  mime TEXT,
+  user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS meeting_voice_clips_meeting ON meeting_voice_clips (meeting_id);`;
 
 let ready = false;
 export async function ensureMeetingTables() {
@@ -90,6 +107,7 @@ export async function readAudio(tenantId, uploadId) {
   // kept a week, so a meeting whose summary failed (no AI credit, Haim 2026-12-12) can still be summarized
   await pool.query("DELETE FROM meeting_audio_chunks WHERE created_at < now() - interval '7 days'");
   await pool.query("DELETE FROM meeting_transcripts WHERE created_at < now() - interval '7 days'");
+  await pool.query("DELETE FROM meeting_voice_clips WHERE created_at < now() - interval '7 days'");
   return rows.length ? Buffer.concat(rows.map((r) => r.data)) : null;
 }
 
@@ -100,13 +118,28 @@ export async function getTranscript(tenantId, uploadId) {
 }
 
 // The transcript is kept (a failed summary is retried from it, without transcribing again) and the audio goes.
-export async function saveTranscript(tenantId, uploadId, transcript) {
+// clips: voices of this piece to learn from (see meeting_voice_clips) — then the audio stays (a week at most).
+export async function saveTranscript(tenantId, uploadId, transcript, { clips = [], mime = null } = {}) {
   await pool.query(
     `INSERT INTO meeting_transcripts (upload_id, tenant_id, transcript) VALUES ($1, $2, $3)
      ON CONFLICT (upload_id) DO UPDATE SET transcript = EXCLUDED.transcript`,
     [uploadId, tenantId, transcript]
   );
-  await pool.query('DELETE FROM meeting_audio_chunks WHERE upload_id = $1 AND tenant_id = $2', [uploadId, tenantId]);
+  if (clips.length) {
+    await pool.query('DELETE FROM meeting_voice_clips WHERE upload_id = $1 AND tenant_id = $2', [uploadId, tenantId]);
+    for (const c of clips) {
+      await pool.query('INSERT INTO meeting_voice_clips (tenant_id, upload_id, tag, start_s, end_s, mime) VALUES ($1, $2, $3, $4, $5, $6)', [
+        tenantId, uploadId, String(c.tag).slice(0, 40), c.start, c.end, mime,
+      ]);
+    }
+  } else {
+    await pool.query('DELETE FROM meeting_audio_chunks WHERE upload_id = $1 AND tenant_id = $2', [uploadId, tenantId]);
+  }
+}
+
+// The meeting's voices to learn: once it is created, its pieces' clips are tied to it.
+export async function attachVoiceClips(tenantId, meetingId, uploadIds) {
+  await pool.query('UPDATE meeting_voice_clips SET meeting_id = $1 WHERE tenant_id = $2 AND upload_id = ANY($3)', [meetingId, tenantId, uploadIds]);
 }
 
 // The recording is done with: its meeting / tasks were produced.

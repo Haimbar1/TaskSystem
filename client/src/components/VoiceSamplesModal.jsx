@@ -19,7 +19,12 @@ export default function VoiceSamplesModal({ onClose }) {
   const [error, setError] = useState('');
   const stopRef = useRef(null);
 
-  const load = () => api.getVoices().then((list) => setVoices(Object.fromEntries(list.map((v) => [v.id, v.voice_at])))).catch((e) => setError(e.message));
+  const [learnedFrom, setLearnedFrom] = useState({}); // user id -> title of the meeting the sample was learned from
+  const load = () =>
+    api.getVoices().then((list) => {
+      setVoices(Object.fromEntries(list.map((v) => [v.id, v.voice_at])));
+      setLearnedFrom(Object.fromEntries(list.filter((v) => v.voice_from_meeting).map((v) => [v.id, v.voice_meeting_title || 'פגישה'])));
+    }).catch((e) => setError(e.message));
   useEffect(() => {
     api.getUsers().then((u) => setUsers(u.filter((x) => x.name).sort((a, b) => a.name.localeCompare(b.name, 'he')))).catch((e) => setError(e.message));
     load();
@@ -101,7 +106,7 @@ export default function VoiceSamplesModal({ onClose }) {
         </div>
         <div className="p-4 space-y-3 text-sm">
           <p className="text-gray-600">
-            כל אחד מקליט פעם אחת {SECONDS} שניות של דיבור. מאותו רגע, בכל פגישה שהוא משתתף בה, המערכת תזהה את הקול שלו ותכתוב את שמו בתמלול. עד 4 אנשים בפגישה מזוהים לפי הקול (שאר הדוברים — לפי השיחה).
+            מי שאין לו דגימה — המערכת לומדת את הקול שלו לבד מפגישה שבה ברור מהשיחה שזה הוא. אפשר גם להקליט כאן: כל אחד מקליט פעם אחת {SECONDS} שניות של דיבור. מאותו רגע, בכל פגישה שהוא משתתף בה, המערכת תזהה את הקול שלו ותכתוב את שמו בתמלול. עד 4 אנשים בפגישה מזוהים לפי הקול (שאר הדוברים — לפי השיחה).
           </p>
           <div className="bg-gray-50 border rounded-lg p-2 text-gray-700">
             <div className="text-xs text-gray-500 mb-1">מה להקריא (או לדבר חופשי) — בשקט, קרוב לטלפון, בלי אנשים אחרים שמדברים:</div>
@@ -122,6 +127,7 @@ export default function VoiceSamplesModal({ onClose }) {
                       <div className="font-medium text-gray-800">{u.name}{mine ? ' (אני)' : ''}</div>
                       <div className={`text-xs ${has ? 'text-emerald-700' : 'text-gray-400'}`}>
                         {has ? `✓ יש דגימת קול (${new Date(has).toLocaleDateString('he-IL')})` : 'אין דגימת קול'}
+                        {has && learnedFrom[u.id] && <span className="text-gray-500"> — נלמדה מהפגישה "{learnedFrom[u.id]}". אם הוא מזוהה לא נכון — הקליטו מחדש</span>}
                       </div>
                     </div>
                     {allowed && (

@@ -1,7 +1,7 @@
 import { pool } from '../db.js';
 import { transcribe, analyze, matchUser } from './aiClient.js';
 import { speakersForMeeting, MAX_SPEAKERS } from './voiceSamples.js';
-import { getTranscript, readAudio, saveTranscript, finishUpload, getMeeting, replaceParticipants, replaceItems, parseStartedAt } from './meetings.js';
+import { attachVoiceClips, getTranscript, readAudio, saveTranscript, finishUpload, getMeeting, replaceParticipants, replaceItems, parseStartedAt } from './meetings.js';
 
 export class HttpError extends Error {
   constructor(status, message) {
@@ -15,13 +15,21 @@ export class HttpError extends Error {
 //  kind 'meeting' → saved as a meeting (participants + action items) → { kind, meeting }
 //  kind 'tasks'   → nothing saved, the proposed tasks are returned → { kind, transcript, summary, items }
 // fileGroups: several files uploaded together — how many pieces each has, so each is read as its own file.
-export async function analyzeUploads({ tenantId, creatorId, ids, fileGroups, mime, kind, title, hint, participants = [], noTasks, startedAt = null }) {
+// A run that is too late to transcribe one more piece inside the function's 300s (voices take up to ~3.5
+// minutes a piece): the job goes back to the queue and the next run goes on from this piece.
+export class ContinueLater extends Error {}
+
+// runStartedAt (background jobs only): when this run began — a piece is not started after 60s into the run.
+export async function analyzeUploads({ tenantId, creatorId, ids, fileGroups, mime, kind, title, hint, participants = [], noTasks, startedAt = null, runStartedAt = null }) {
   const parts = [];
   // the participants' voice samples, so their speech is named by their voice (read once, only if needed)
   let speakers = null;
   for (const id of ids) {
     let t = await getTranscript(tenantId, id);
     if (!t) {
+      if (runStartedAt && kind === 'meeting' && Date.now() - runStartedAt > 60000) {
+        throw new ContinueLater(`piece ${ids.indexOf(id) + 1}/${ids.length} goes to the next run`);
+      }
       const audio = await readAudio(tenantId, id);
       if (!audio) throw new HttpError(400, 'ההקלטה לא הועלתה');
       if (kind === 'meeting' && speakers === null) {
@@ -39,9 +47,10 @@ export async function analyzeUploads({ tenantId, creatorId, ids, fileGroups, mim
       }
       const t0 = Date.now();
       console.log(`[recording] transcribing piece ${ids.indexOf(id) + 1}/${ids.length} (${Math.round(audio.length / 1024)} KB, ${speakers?.length || 0} voices)`);
-      t = (await transcribe(tenantId, audio, mime, { diarize: kind === 'meeting', speakers: speakers || [] })) || ' ';
-      console.log(`[recording] piece ${ids.indexOf(id) + 1} transcribed in ${Math.round((Date.now() - t0) / 1000)}s`);
-      await saveTranscript(tenantId, id, t);
+      let clips = [];
+      t = (await transcribe(tenantId, audio, mime, { diarize: kind === 'meeting', speakers: speakers || [], onClips: (c) => { clips = c; } })) || ' ';
+      console.log(`[recording] piece ${ids.indexOf(id) + 1} transcribed in ${Math.round((Date.now() - t0) / 1000)}s${t.includes('[קול') ? ' (voices told apart)' : ' (no voices)'}`);
+      await saveTranscript(tenantId, id, t, { clips, mime });
     }
     parts.push(t.trim());
   }
@@ -66,6 +75,8 @@ export async function analyzeUploads({ tenantId, creatorId, ids, fileGroups, mim
     transcript = parts.filter(Boolean).join('\n\n');
   }
   if (!transcript) throw new HttpError(422, 'לא זוהה דיבור בהקלטה');
+  // the summary takes up to ~1.5 minutes: a late run leaves it to the next one (every piece is saved)
+  if (runStartedAt && Date.now() - runStartedAt > 190000) throw new ContinueLater('the summary goes to the next run');
   const { rows: users } = await pool.query(
     "SELECT id, name, phone FROM users WHERE tenant_id = $1 AND email IS DISTINCT FROM 'embed@service.local'",
     [tenantId]
@@ -110,6 +121,7 @@ export async function analyzeUploads({ tenantId, creatorId, ids, fileGroups, mim
   } finally {
     client.release();
   }
+  await attachVoiceClips(tenantId, id, ids).catch((err) => console.warn('[voices] could not keep the clips:', err?.message || err));
   for (const uid of ids) await finishUpload(tenantId, uid);
   return { kind, meeting: await getMeeting(tenantId, id) };
 }

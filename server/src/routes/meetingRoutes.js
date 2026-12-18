@@ -12,6 +12,7 @@ import {
   ensureMeetingTables, sendMeetingSummary, parseStartedAt,
 } from '../services/meetings.js';
 import { moveTargets, mayMoveTo, targetUsers, moveMeeting } from '../services/meetingMove.js';
+import { markVoicesToLearn, voicesToLearn, getVoiceClip, learnVoice } from '../services/voiceSamples.js';
 
 const router = Router();
 const isUuid = (s) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(s));
@@ -136,16 +137,21 @@ router.post('/:id/format-transcript', async (req, res) => {
     const raw = await formatTranscriptPart(req.tenantId, parts[part], { participants: m.participants.map((p) => p.name).filter(Boolean), knownSpeakers: known });
     // "@@ משתתף א = חיים": a speaker of the earlier pieces was recognized in this one — renamed everywhere
     const renames = [];
+    const voices = []; // [tag, name]: a voice of this piece named from the conversation (to learn it)
     const out = raw
       .split('\n')
       .filter((line) => {
+        const v = line.match(/^\s*##\s*(?:קול\s*)?([A-Za-z0-9_]{1,12}-[a-z0-9]{3})\s*=\s*(.{1,40}?)\s*$/);
+        if (v) { voices.push([v[1], v[2].trim()]); return false; }
         const r = line.match(/^\s*@@\s*(.{1,30}?)\s*=\s*(.{1,40}?)\s*$/);
         if (!r) return true;
-        if (known.includes(r[1]) && r[2] && !r[2].includes('||')) renames.push([r[1], r[2]]);
+        // only a speaker still called "משתתף …" is renamed: a name (above all one from a voice sample) stays
+        if (known.includes(r[1]) && r[1].startsWith('משתתף') && r[2] && !r[2].includes('||')) renames.push([r[1], r[2]]);
         return false;
       })
       .join('\n')
       .trim();
+    if (voices.length) await markVoicesToLearn(req.tenantId, m, voices).catch((err) => console.warn('[voices] could not mark voices to learn:', err?.message || err));
     if (part > 0 && renames.length) {
       let before = m.transcript_formatted;
       for (const [from, to] of renames) before = before.split('\n').map((l) => (l.startsWith(`${from} || `) ? `${to}${l.slice(from.length)}` : l)).join('\n');
@@ -156,7 +162,8 @@ router.post('/:id/format-transcript', async (req, res) => {
     if (part === parts.length - 1) {
       const names = m.participants.map((p) => p.name).filter(Boolean);
       const done = await getMeeting(req.tenantId, m.id);
-      const renamed = await nameSpeakers(req.tenantId, done?.transcript_formatted || '', names);
+      const voiceNamed = [...new Set([...(m.transcript.matchAll(/\[קול: ([^\]]+)\]/g))].map((x) => x[1].trim()))];
+      const renamed = await nameSpeakers(req.tenantId, done?.transcript_formatted || '', names, voiceNamed);
       if (renamed.length) {
         const text = done.transcript_formatted
           .split('\n')
@@ -168,11 +175,35 @@ router.post('/:id/format-transcript', async (req, res) => {
         await saveFormattedPart(req.tenantId, m.id, 0, text);
       }
     }
-    res.json({ done: part === parts.length - 1, part, total: parts.length });
+    const last = part === parts.length - 1;
+    res.json({ done: last, part, total: parts.length, learn: last ? await voicesToLearn(req.tenantId, m.id).catch(() => []) : [] });
   } catch (err) {
     console.error('POST /api/meetings/:id/format-transcript failed:', err);
     res.status(err instanceof MissingKeyError ? 424 : 500).json({ error: err.message });
   }
+});
+
+// Learning a voice from the meeting (Haim, 2026-12-18): the browser takes the piece's audio, cuts the clip's
+// seconds (the server has no audio decoder), and sends the 16kHz WAV back. Only for a participant with no
+// voice sample yet (see voiceSamples.voicesToLearn).
+router.get('/:id/voice-clips/:clipId/audio', async (req, res) => {
+  if (!isUuid(req.params.id) || !isUuid(req.params.clipId)) return res.status(404).json({ error: 'לא נמצא' });
+  const clip = await getVoiceClip(req.tenantId, req.params.id, req.params.clipId);
+  if (!clip) return res.status(404).json({ error: 'לא נמצא' });
+  const audio = await readAudio(req.tenantId, clip.upload_id);
+  if (!audio) return res.status(410).json({ error: 'ההקלטה כבר נמחקה' });
+  res.set('Content-Type', clip.mime || 'audio/webm');
+  res.set('Cache-Control', 'no-store');
+  res.send(audio);
+});
+router.post('/:id/voice-clips/:clipId/learn', async (req, res) => {
+  if (!isUuid(req.params.id) || !isUuid(req.params.clipId)) return res.status(404).json({ error: 'לא נמצא' });
+  const clip = await getVoiceClip(req.tenantId, req.params.id, req.params.clipId);
+  if (!clip) return res.status(404).json({ error: 'לא נמצא' });
+  const buf = Buffer.from(String(req.body?.audio_base64 || ''), 'base64');
+  // a WAV of 2–12 seconds at 16kHz mono 16-bit
+  if (buf.length < 64000 || buf.length > 400000 || buf.toString('ascii', 0, 4) !== 'RIFF') return res.status(400).json({ error: 'דגימה לא תקינה' });
+  res.json({ learned: await learnVoice(req.tenantId, req.params.id, clip, buf) });
 });
 
 // "העבר לעסק אחר": the businesses this person may move a meeting to, and the people of one of them.

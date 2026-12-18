@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
+import { toWav16k, toBase64 } from './VoiceSampleButton.jsx';
 
 // The full transcript of a meeting, laid out for reading: a paragraph per turn with the speaker's icon and
 // name (the server works the speakers out from the conversation, see aiClient.formatTranscriptPart — the
@@ -55,20 +56,42 @@ export default function TranscriptPanel({ meeting, initialQuery = '', onFormatte
     setErr('');
     try {
       let part = 0;
+      let learn = [];
       for (;;) {
         setProgress({ part, total: progress?.total || 0 });
         const r = await api.formatMeetingTranscript(id, part);
         setProgress({ part: part + 1, total: r.total });
-        if (r.done) break;
+        if (r.done) { learn = r.learn || []; break; }
         part += 1;
       }
       const fresh = await api.getMeeting(id);
       onFormatted(fresh.transcript_formatted);
+      learnVoices(learn);
     } catch (e) {
       setErr(e.message);
     } finally {
       setProgress(null);
     }
+  }
+
+  // Learning voices (Haim, 2026-12-18): participants with no voice sample whose voice the conversation made
+  // clear in this meeting — 8 seconds of their longest turn become their sample, so from the next meeting
+  // they are named by their voice. A sample that exists is never replaced (the server checks too).
+  async function learnVoices(list) {
+    const learned = [];
+    for (const c of list) {
+      try {
+        const audio = await api.meetingVoiceClipAudio(id, c.id);
+        const mid = (c.start + c.end) / 2;
+        const len = Math.min(8, c.end - c.start - 0.6);
+        const wav = await toWav16k(audio, { from: mid - len / 2, to: mid + len / 2 });
+        const r = await api.learnMeetingVoice(id, c.id, await toBase64(wav));
+        if (r.learned) learned.push(c.name);
+      } catch (e) {
+        console.warn('[voices] could not learn', c.name, e?.message || e);
+      }
+    }
+    if (learned.length) setMsg(`🗣️ למדתי מהפגישה את הקול של ${learned.join(', ')} — מהפגישה הבאה יזוהו לפי הקול`);
   }
 
   // made once, the first time the meeting is opened
@@ -150,7 +173,7 @@ export default function TranscriptPanel({ meeting, initialQuery = '', onFormatte
       )}
       {speakers.length > 1 && (
         <div className="px-3 py-2 text-xs text-gray-500 border-b">
-          הדוברים מופרדים לפי הקול, והשמות נקבעים לפי השיחה (למשל: מי שעונה כשפונים אליו בשם). ייתכנו טעויות. בפגישות שהוקלטו לפני 12.12.2026 הזיהוי הוא לפי התוכן בלבד.
+          הדוברים מופרדים לפי הקול. מי שיש לו דגימת קול מזוהה לפיה — והיא קובעת; לשאר השמות נקבעים לפי השיחה (למשל: מי שעונה כשפונים אליו בשם), ומאותה פגישה המערכת לומדת את הקול שלהם. ייתכנו טעויות.
         </div>
       )}
 

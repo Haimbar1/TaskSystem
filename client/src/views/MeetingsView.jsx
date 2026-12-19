@@ -7,6 +7,7 @@ import { useRecordingActive, openRecorder } from '../lib/activeRecording.js';
 import { findRecordingBackup, clearRecordingBackup } from '../lib/recordingBackup.js';
 import VoiceSamplesModal from '../components/VoiceSamplesModal.jsx';
 import ProjectReviewModal from '../components/ProjectReviewModal.jsx';
+import ProjectsManagerModal from '../components/ProjectsManagerModal.jsx';
 import { ProjectPill } from '../components/ProjectPicker.jsx';
 import { useTaskProjects, uniqueProjects, inProjectFilter } from '../lib/taskProjects.js';
 
@@ -17,6 +18,7 @@ export default function MeetingsView() {
   const [allProjects] = useTaskProjects();
   const projects = useMemo(() => uniqueProjects(allProjects), [allProjects]); // each project once
   const [reviewing, setReviewing] = useState(null);
+  const [managing, setManaging] = useState(false); // "⚙️ ניהול פרויקטים" (moved here with the Kanban by project gone)
   // "📁 כל הפרויקטים" over the list (Haim, 2026-12-19): only the meetings about one project, or with none
   const [projectFilter, setProjectFilter] = useState('');
   const [meetings, setMeetings] = useState(null);
@@ -161,6 +163,9 @@ export default function MeetingsView() {
             ))}
           </select>
         )}
+        <button onClick={() => setManaging(true)} className="px-3 py-2 rounded-lg border border-teal-600 text-teal-700 hover:bg-teal-50 text-sm font-medium" title="הוספה, שינוי שם, צבע, ארכיון וייבוא מהלוח במאנדיי">
+          ⚙️ ניהול פרויקטים
+        </button>
         <button onClick={() => setVoicesOpen(true)} className="px-3 py-2 rounded-lg border border-teal-600 text-teal-700 hover:bg-teal-50 text-sm font-medium" title="דגימת קול לכל משתתף — כדי לזהות מי מדבר בפגישות">
           🗣️ זיהוי קולות
         </button>
@@ -324,6 +329,7 @@ export default function MeetingsView() {
         ))}
       </div>
       {voicesOpen && <VoiceSamplesModal onClose={() => setVoicesOpen(false)} />}
+      {managing && <ProjectsManagerModal onClose={() => setManaging(false)} />}
       {reviewing && <ProjectReviewModal project={reviewing} onClose={() => setReviewing(null)} />}
     </PageFrame>
   );

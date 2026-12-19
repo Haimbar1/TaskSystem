@@ -16,6 +16,8 @@ export default function MeetingsView() {
   // "🔍 הכנה לישיבה על פרויקט" (Haim, 2026-12-19): a project's tasks laid out for the next meeting
   const [projects] = useTaskProjects();
   const [reviewing, setReviewing] = useState(null);
+  // "📁 כל הפרויקטים" over the list (Haim, 2026-12-19): only the meetings about one project, or with none
+  const [projectFilter, setProjectFilter] = useState('');
   const [meetings, setMeetings] = useState(null);
   const [error, setError] = useState('');
   const movedMsg = useLocation().state?.moved || ''; // a meeting was just moved to another business
@@ -179,6 +181,29 @@ export default function MeetingsView() {
         placeholder="חיפוש בפגישות: כותרת, סיכום, או משהו שנאמר בתמלול"
         className="w-full border rounded-lg px-3 py-2 text-sm mb-2"
       />
+      {(projects.length > 0 || projectFilter || (meetings || []).some((m) => m.project_id)) && (
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <select
+            value={projectFilter}
+            onChange={(e) => setProjectFilter(e.target.value)}
+            className={`border rounded-lg px-2 py-1.5 text-sm ${projectFilter ? 'bg-teal-100 border-teal-300' : 'bg-white'}`}
+            title="רק הפגישות ששויכו לפרויקט מסוים"
+          >
+            <option value="">📁 כל הפרויקטים</option>
+            <option value="none">ללא פרויקט</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} ({(meetings || []).filter((m) => m.project_id === p.id).length})
+              </option>
+            ))}
+          </select>
+          {projectFilter && (
+            <button type="button" onClick={() => setProjectFilter('')} className="px-2 py-1.5 rounded-lg text-sm text-gray-500 hover:bg-gray-100">
+              ✕ ניקוי
+            </button>
+          )}
+        </div>
+      )}
       {unfinished && !recActive && (
         <div className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 flex flex-wrap items-center justify-between gap-2">
           <span>⚠️ יש הקלטה שלא סוכמה ({new Date(unfinished.at).toLocaleString('he-IL')}).</span>
@@ -229,11 +254,16 @@ export default function MeetingsView() {
       )}
       {movedMsg && <div className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded p-2 mb-2">{movedMsg}</div>}
       {error && <div className="text-sm text-red-700 mb-2">{error}</div>}
+      {projectFilter && meetings?.length > 0 && !meetings.some((m) => (projectFilter === 'none' ? !m.project_id : m.project_id === projectFilter)) && (
+        <p className="text-sm text-gray-500 p-4">אין פגישות ששויכו לפרויקט הזה. משייכים פגישה בשדה "פרויקט" בדף הפגישה.</p>
+      )}
       {meetings && !meetings.length && (
         <p className="text-sm text-gray-500 p-4">{q.trim() ? 'לא נמצאה פגישה עם הטקסט הזה.' : 'עוד אין פגישות. הקליטו ישיבה וסמנו אותה כ"ישיבה".'}</p>
       )}
       <div className="divide-y">
-        {(meetings || []).map((m) => (
+        {(meetings || [])
+          .filter((m) => !projectFilter || (projectFilter === 'none' ? !m.project_id : m.project_id === projectFilter))
+          .map((m) => (
           <div key={m.id} className="flex items-center hover:bg-gray-50">
           <Link to={`/meetings/${m.id}${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`} className="flex-1 flex flex-wrap items-center justify-between gap-2 px-2 py-3 min-w-0">
             <div>

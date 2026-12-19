@@ -162,6 +162,26 @@ export async function projectName(id) {
   return rows[0]?.name || '';
 }
 
+// A monday project picked in a "פרויקט" box (Haim, 2026-12-19: "always pick the meeting's project from
+// the filtered monday list"): the project here that has its item id, else the one with its name (which
+// then gets the id), else a new one.
+export async function projectForMonday(tenantId, mp, createdBy = null) {
+  await ensureProjectSchema();
+  const id = String(mp.id);
+  const { rows: byId } = await pool.query('SELECT * FROM task_projects WHERE tenant_id = $1 AND monday_item_id = $2 LIMIT 1', [tenantId, id]);
+  if (byId[0]) {
+    if (!byId[0].archived_at) return byId[0];
+    const { rows } = await pool.query('UPDATE task_projects SET archived_at = NULL WHERE id = $1 RETURNING *', [byId[0].id]);
+    return rows[0];
+  }
+  const { project } = await createProject(tenantId, { name: String(mp.name || '').slice(0, NAME_MAX), created_by: createdBy, monday_item_id: id });
+  if (!project.monday_item_id) {
+    const { rows } = await pool.query('UPDATE task_projects SET monday_item_id = $2 WHERE id = $1 RETURNING *', [project.id, id]);
+    return rows[0];
+  }
+  return project;
+}
+
 // "ייבוא ממאנדיי": each project of the business's monday board that isn't here yet (by its item id,
 // else by name) becomes a project here. `mondayProjects`: [{ id, name }] from mondayProjects.listProjects.
 export async function importFromMonday(tenantId, mondayProjects, createdBy = null) {

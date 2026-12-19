@@ -50,4 +50,30 @@ export async function addProject(name, color) {
   return project;
 }
 
+// The projects in work on the business's monday board (the "פרויקטים" screen's filtered list), read
+// once per visit, for the "פרויקט" boxes: [{ id, name, project_id }]; [] with no board.
+let mondayCache = null;
+export function useMondayProjectOptions(enabled = true) {
+  const [options, setOptions] = useState([]);
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    if (!mondayCache) {
+      mondayCache = api.getMondayProjectOptions();
+      mondayCache.catch(() => { mondayCache = null; });
+    }
+    mondayCache.then((list) => alive && setOptions(list)).catch(() => {});
+    return () => { alive = false; };
+  }, [enabled]);
+  return options;
+}
+
+// A monday project picked in a "פרויקט" box: the project here for it (made the first time).
+export async function projectFromMonday(mondayItemId) {
+  const project = await api.projectFromMonday(mondayItemId);
+  mondayCache = null; // its project_id is set now
+  await reloadProjects().catch(() => {});
+  return project;
+}
+
 export const projectColor = (color) => PROJECT_COLORS[color] || PROJECT_COLORS.teal;

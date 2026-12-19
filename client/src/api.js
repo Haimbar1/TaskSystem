@@ -132,6 +132,8 @@ export const api = {
   createTaskProject: (data) => request('/api/task-projects', { method: 'POST', body: JSON.stringify(data) }),
   updateTaskProject: (id, data) => request(`/api/task-projects/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   deleteTaskProject: (id) => request(`/api/task-projects/${id}`, { method: 'DELETE' }),
+  getMondayProjectOptions: () => request('/api/task-projects/monday-options'),
+  projectFromMonday: (mondayItemId) => request('/api/task-projects/from-monday', { method: 'POST', body: JSON.stringify({ monday_item_id: mondayItemId }) }),
   importMondayProjects: () => request('/api/task-projects/import-monday', { method: 'POST', body: '{}' }),
   getMeetings: (q = '') => request(`/api/meetings${q ? `?q=${encodeURIComponent(q)}` : ''}`),
   // learning a voice from a meeting: the piece's audio (a Blob), and the cut 16kHz WAV sent back

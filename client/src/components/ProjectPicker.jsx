@@ -1,13 +1,20 @@
 import { useState } from 'react';
-import { useTaskProjects, addProject, projectColor } from '../lib/taskProjects.js';
+import { useAppContext } from '../context/AppContext.jsx';
+import { useTaskProjects, addProject, projectColor, useMondayProjectOptions, projectFromMonday } from '../lib/taskProjects.js';
 
 const NEW = '__new__';
+const MONDAY = 'monday:';
 
 // The "פרויקט" box (Haim, 2026-12-19): in the task window and on a meeting. Picks one of the
 // business's projects, none, or "+ פרויקט חדש…", which asks for a name in place and adds it.
 // A task whose project was put away still shows it (with "(בארכיון)") until another is picked.
+// When the business has a monday projects board, its projects in work (the "פרויקטים" screen's
+// filtered list) are offered too, under "ממאנדיי" — picking one makes it a project here the first
+// time (Haim, 2026-12-19: "always pick the meeting's project from the filtered monday list").
 export default function ProjectPicker({ value, onChange, currentName = '', className = '' }) {
+  const { user } = useAppContext();
   const [projects] = useTaskProjects();
+  const mondayOptions = useMondayProjectOptions(!!user?.hasProjectsBoard).filter((m) => !m.project_id || !projects.some((p) => p.id === m.project_id));
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -67,7 +74,24 @@ export default function ProjectPicker({ value, onChange, currentName = '', class
       <select
         className="w-full border rounded p-2"
         value={value || ''}
-        onChange={(e) => (e.target.value === NEW ? setAdding(true) : onChange(e.target.value || null))}
+        disabled={busy}
+        onChange={async (e) => {
+          const v = e.target.value;
+          if (v === NEW) return setAdding(true);
+          if (v.startsWith(MONDAY)) {
+            setBusy(true);
+            setError('');
+            try {
+              onChange((await projectFromMonday(v.slice(MONDAY.length))).id);
+            } catch (err) {
+              setError(err.message);
+            } finally {
+              setBusy(false);
+            }
+            return;
+          }
+          onChange(v || null);
+        }}
       >
         <option value="">ללא פרויקט</option>
         {value && !listed && <option value={value}>{currentName || 'פרויקט'} (בארכיון)</option>}
@@ -76,8 +100,19 @@ export default function ProjectPicker({ value, onChange, currentName = '', class
             {p.name}
           </option>
         ))}
+        {mondayOptions.length > 0 && (
+          <optgroup label="ממאנדיי (פרויקטים בעבודה)">
+            {mondayOptions.map((m) => (
+              <option key={m.id} value={`${MONDAY}${m.id}`}>
+                {m.name}
+              </option>
+            ))}
+          </optgroup>
+        )}
         <option value={NEW}>+ פרויקט חדש…</option>
       </select>
+      {busy && <span className="text-xs text-gray-500 shrink-0">שומר…</span>}
+      {error && <span className="text-xs text-red-600">{error}</span>}
     </div>
   );
 }

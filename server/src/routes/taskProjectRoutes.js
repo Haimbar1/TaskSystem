@@ -7,6 +7,7 @@ import {
   updateProject,
   deleteProject,
   importFromMonday,
+  projectForMonday,
   ProjectError,
 } from '../services/taskProjects.js';
 import { listProjects as listMondayProjects, MondayError } from '../services/mondayProjects.js';
@@ -45,6 +46,43 @@ router.post('/', async (req, res) => {
     res.status(existed ? 200 : 201).json(project);
   } catch (err) {
     fail(res, err, 'POST /api/task-projects');
+  }
+});
+
+// The projects in work on the business's monday board (the filtered list of the "פרויקטים" screen),
+// for the "פרויקט" boxes: [{ id, name, project_id }] — project_id when it is already a project here.
+// [] when the business has no board, or monday can't be read (the box then shows only the projects here).
+router.get('/monday-options', async (req, res) => {
+  try {
+    const data = await listMondayProjects(req.tenantId, { scope: 'active' });
+    const linked = await listProjects(req.tenantId, { includeArchived: true });
+    const byMonday = new Map(linked.filter((p) => p.monday_item_id && !p.archived_at).map((p) => [String(p.monday_item_id), p.id]));
+    const byName = new Map(linked.filter((p) => !p.archived_at).map((p) => [p.name.trim().toLowerCase(), p.id]));
+    res.json(
+      (data.projects || [])
+        .filter((p) => String(p.name || '').trim())
+        .map((p) => ({ id: String(p.id), name: p.name.trim(), project_id: byMonday.get(String(p.id)) || byName.get(p.name.trim().toLowerCase()) || null }))
+    );
+  } catch (err) {
+    if (!(err instanceof MondayError)) console.error('GET /api/task-projects/monday-options failed:', err);
+    res.json([]);
+  }
+});
+
+// Picking a monday project in a "פרויקט" box: { monday_item_id } → the project here for it (made if
+// needed). Only a project that is on the business's own monday list is taken.
+router.post('/from-monday', async (req, res) => {
+  try {
+    const id = String(req.body?.monday_item_id || '');
+    const data = await listMondayProjects(req.tenantId, { scope: 'active' });
+    let mp = (data.projects || []).find((p) => String(p.id) === id);
+    if (!mp) mp = ((await listMondayProjects(req.tenantId, { scope: 'all' })).projects || []).find((p) => String(p.id) === id);
+    if (!mp) return res.status(404).json({ error: 'הפרויקט לא נמצא בלוח במאנדיי' });
+    const actor = req.actor || (await actorFor(req));
+    const project = await projectForMonday(req.tenantId, mp, actor.userId || req.user.id);
+    res.json(project);
+  } catch (err) {
+    fail(res, err, 'POST /api/task-projects/from-monday');
   }
 });
 

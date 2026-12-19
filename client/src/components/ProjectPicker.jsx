@@ -8,27 +8,36 @@ const MONDAY = 'monday:';
 // The "פרויקט" box (Haim, 2026-12-19): in the task window and on a meeting. Picks one of the
 // business's projects, none, or "+ פרויקט חדש…", which asks for a name in place and adds it.
 // A task whose project was put away still shows it (with "(בארכיון)") until another is picked.
-// When the business has a monday projects board, its projects in work (the "פרויקטים" screen's
-// filtered list) are offered too, under "ממאנדיי" — picking one makes it a project here the first
-// time (Haim, 2026-12-19: "always pick the meeting's project from the filtered monday list").
+// When the business has a monday projects board, the list IS its projects in work (the "פרויקטים"
+// screen's filtered list) — picking one makes it a project here the first time (Haim, 2026-12-19).
 export default function ProjectPicker({ value, onChange, currentName = '', className = '' }) {
   const { user } = useAppContext();
   const [projects] = useTaskProjects();
-  // Each name once (Haim, 2026-12-19 — the monday board has several items per project, and the same name
-  // could stand both here and in the monday list): a monday project already listed here isn't repeated.
   const key = (n) => String(n || '').replace(/\s+/g, ' ').trim().toLowerCase();
-  const shownProjects = [];
-  for (const p of projects) {
-    if (p.id === value || !shownProjects.some((x) => key(x.name) === key(p.name))) shownProjects.push(p);
+  const fromBoard = !!user?.hasProjectsBoard;
+  const monday = useMondayProjectOptions(fromBoard); // null while loading
+  // With a monday projects board, the names come from monday — the same list as the "פרויקטים" tab
+  // (projects in work), each name once (Haim, 2026-12-19). A monday project already made a project here
+  // is picked by its id; the others become one the first time they're picked. Without a board (or while
+  // it can't be read) the projects kept here, each name once.
+  const useMonday = fromBoard && monday?.length > 0;
+  const options = [];
+  const seen = new Set();
+  if (useMonday) {
+    for (const m of monday) {
+      const k = key(m.name);
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      options.push({ value: m.project_id || `${MONDAY}${m.id}`, name: m.name, id: m.project_id || null });
+    }
+  } else {
+    for (const p of projects) {
+      const k = key(p.name);
+      if (seen.has(k) && p.id !== value) continue;
+      seen.add(k);
+      options.push({ value: p.id, name: p.name, id: p.id });
+    }
   }
-  const seen = new Set(shownProjects.map((p) => key(p.name)));
-  const mondayOptions = useMondayProjectOptions(!!user?.hasProjectsBoard).filter((m) => {
-    if (m.project_id && projects.some((p) => p.id === m.project_id)) return false;
-    const k = key(m.name);
-    if (!k || seen.has(k)) return false;
-    seen.add(k);
-    return true;
-  });
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -80,7 +89,7 @@ export default function ProjectPicker({ value, onChange, currentName = '', class
     );
   }
 
-  const listed = projects.some((p) => p.id === value);
+  const listed = options.some((o) => o.value === value);
   const picked = projects.find((p) => p.id === value);
   return (
     <div className={`flex items-center gap-2 ${className}`}>
@@ -107,23 +116,14 @@ export default function ProjectPicker({ value, onChange, currentName = '', class
           onChange(v || null);
         }}
       >
-        <option value="">ללא פרויקט</option>
-        {value && !listed && <option value={value}>{currentName || 'פרויקט'} (בארכיון)</option>}
-        {shownProjects.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name}
+        <option value="">{fromBoard && monday === null ? 'טוען את הפרויקטים ממאנדיי…' : 'ללא פרויקט'}</option>
+        {value && !listed && <option value={value}>{picked?.name || currentName || 'פרויקט'}</option>}
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.name}
           </option>
         ))}
-        {mondayOptions.length > 0 && (
-          <optgroup label="ממאנדיי (פרויקטים בעבודה)">
-            {mondayOptions.map((m) => (
-              <option key={m.id} value={`${MONDAY}${m.id}`}>
-                {m.name}
-              </option>
-            ))}
-          </optgroup>
-        )}
-        <option value={NEW}>+ פרויקט חדש…</option>
+        {!useMonday && <option value={NEW}>+ פרויקט חדש…</option>}
       </select>
       {busy && <span className="text-xs text-gray-500 shrink-0">שומר…</span>}
       {error && <span className="text-xs text-red-600">{error}</span>}

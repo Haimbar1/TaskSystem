@@ -51,18 +51,19 @@ export async function addProject(name, color) {
 }
 
 // The projects in work on the business's monday board (the "פרויקטים" screen's filtered list), read
-// once per visit, for the "פרויקט" boxes: [{ id, name, project_id }]; [] with no board.
+// once per visit, for the "פרויקט" boxes: [{ id, name, project_id }]; [] with no board / when it can't be
+// read; null while it is being read.
 let mondayCache = null;
 export function useMondayProjectOptions(enabled = true) {
-  const [options, setOptions] = useState([]);
+  const [options, setOptions] = useState(null);
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) return setOptions([]);
     let alive = true;
     if (!mondayCache) {
       mondayCache = api.getMondayProjectOptions();
       mondayCache.catch(() => { mondayCache = null; });
     }
-    mondayCache.then((list) => alive && setOptions(list)).catch(() => {});
+    mondayCache.then((list) => alive && setOptions(list)).catch(() => alive && setOptions([]));
     return () => { alive = false; };
   }, [enabled]);
   return options;

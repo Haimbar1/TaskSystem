@@ -5,7 +5,7 @@ import { EMPTY_FILTERS } from '../taskFilters.js';
 import { PRIORITY_LABELS, STATUS_COLOR_OPTIONS } from '../constants.js';
 import { useAppContext } from '../context/AppContext.jsx';
 import { formatDate, isOverdue } from '../utils.js';
-import { projectColor } from '../lib/taskProjects.js';
+import { projectColor, inProjectFilter } from '../lib/taskProjects.js';
 import TaskFormModal from './TaskFormModal.jsx';
 
 // "🔍 סקירת פרויקט" (Haim, 2026-12-19: "to go over a given project in the next meeting"): one
@@ -34,7 +34,7 @@ export default function ProjectReviewModal({ project, onClose }) {
   useEffect(() => {
     api
       .getMeetings()
-      .then((list) => setMeetings(list.filter((m) => m.project_id === project.id)))
+      .then((list) => setMeetings(list.filter((m) => inProjectFilter(project.id, m.project_id))))
       .catch(() => {});
   }, [project.id]);
 
@@ -189,13 +189,13 @@ export default function ProjectReviewModal({ project, onClose }) {
         <TaskFormModal
           task={editing}
           onClose={() => setEditing(null)}
-          onSaved={(updated) => setTasks((prev) => (prev || []).map((t) => (t.id === updated.id ? updated : t)).filter((t) => t.project_id === project.id))}
+          onSaved={(updated) => setTasks((prev) => (prev || []).map((t) => (t.id === updated.id ? updated : t)).filter((t) => inProjectFilter(project.id, t.project_id)))}
           onDeleted={(id) => setTasks((prev) => (prev || []).filter((t) => t.id !== id))}
         />
       )}
       {adding && (
         <TaskFormModal
-          defaultProjectId={project.id}
+          defaultProjectId={project.ids?.[0] || project.id}
           onClose={() => setAdding(false)}
           onCreated={() => api.getTasks({ project: project.id, archived: 'include', sort: 'due_date', dir: 'asc' }).then(setTasks).catch(() => {})}
         />

@@ -77,3 +77,31 @@ export async function projectFromMonday(mondayItemId) {
 }
 
 export const projectColor = (color) => PROJECT_COLORS[color] || PROJECT_COLORS.teal;
+
+// The same project often stands several times in the list (the monday board has more than one item per
+// project, and each became a project here). For the filters and the review, each name once (Haim,
+// 2026-12-19): { id: the ids joined by ",", ids, name, color, open, done, overdue, total } — the counts
+// summed. The server's ?project= takes such a joined id.
+const nameKey = (name) => String(name || '').replace(/\s+/g, ' ').trim().toLowerCase();
+export function uniqueProjects(projects) {
+  const byName = new Map();
+  for (const p of projects || []) {
+    const key = nameKey(p.name);
+    const g = byName.get(key);
+    if (!g) {
+      byName.set(key, { ...p, ids: [p.id] });
+    } else {
+      g.ids.push(p.id);
+      for (const n of ['open', 'done', 'overdue', 'total']) g[n] = (Number(g[n]) || 0) + (Number(p[n]) || 0);
+    }
+  }
+  return [...byName.values()].map((g) => ({ ...g, id: g.ids.join(',') }));
+}
+
+// Does this project id (a task's / meeting's project_id) belong to a filter value ("none", one id, or
+// ids joined by ",")?
+export function inProjectFilter(filter, projectId) {
+  if (!filter) return true;
+  if (filter === 'none') return !projectId;
+  return !!projectId && String(filter).split(',').includes(projectId);
+}

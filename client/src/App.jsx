@@ -6,7 +6,6 @@ import CreateBusiness from './pages/CreateBusiness.jsx';
 import TableView from './views/TableView.jsx';
 import KanbanStatusView from './views/KanbanStatusView.jsx';
 import KanbanAssigneeView from './views/KanbanAssigneeView.jsx';
-import KanbanProjectView from './views/KanbanProjectView.jsx';
 import UsersView from './views/UsersView.jsx';
 import WhatsAppSettingsView from './views/WhatsAppSettingsView.jsx';
 import WhatsAppLogView from './views/WhatsAppLogView.jsx';
@@ -75,7 +74,7 @@ export default function App() {
             <Route path="/" element={<TableView />} />
             <Route path="/kanban/status" element={<KanbanStatusView />} />
             <Route path="/kanban/assignee" element={<KanbanAssigneeView />} />
-            <Route path="/kanban/project" element={<KanbanProjectView />} />
+            <Route path="/kanban/project" element={<Navigate to="/meetings" replace />} />
             <Route path="/meetings" element={<MeetingsView />} />
             <Route path="/meetings/:id" element={<MeetingDetailView />} />
             <Route path="/projects" element={<ProjectsView />} />

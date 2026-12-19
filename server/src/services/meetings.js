@@ -174,7 +174,7 @@ export async function getMeeting(tenantId, id) {
   return { ...rows[0], participants: p.rows, items: i.rows };
 }
 
-// q: free-text search over title, summary and the full transcript (what someone said); a match in the
+// q: free-text search over title, summary, the full transcript (what someone said) and the project's name; a match in the
 // transcript / summary comes back as `snippet`, the words around the first hit.
 export async function listMeetings(tenantId, q = '') {
   await ensureMeetingTables();
@@ -186,7 +186,8 @@ export async function listMeetings(tenantId, q = '') {
   let snippet = "''::text AS snippet";
   if (term) {
     params.push(`%${term.replace(/[\\%_]/g, (c) => '\\' + c)}%`, term);
-    where = ' AND (m.title ILIKE $3 OR m.summary ILIKE $3 OR m.transcript ILIKE $3)';
+    where = ` AND (m.title ILIKE $3 OR m.summary ILIKE $3 OR m.transcript ILIKE $3
+                  OR EXISTS (SELECT 1 FROM task_projects sp WHERE sp.id = m.project_id AND sp.name ILIKE $3))`;
     snippet = `(SELECT CASE WHEN position(lower($4) in lower(src)) > 0
                   THEN substr(src, greatest(position(lower($4) in lower(src)) - 60, 1), 160) ELSE '' END
                 FROM (SELECT CASE WHEN m.transcript ILIKE $3 THEN m.transcript ELSE m.summary END AS src) s) AS snippet`;

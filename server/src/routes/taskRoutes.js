@@ -101,9 +101,13 @@ router.get('/', async (req, res) => {
   }
   // "📁 פרויקט" in the search bar, the Kanban by project and "סקירת פרויקט" (Haim, 2026-12-19)
   if (project === 'none') where += ' AND t.project_id IS NULL';
-  else if (isUuid(project)) {
-    params.push(project);
-    where += ` AND t.project_id = $${params.length}`;
+  else if (project) {
+    // one project id, or several joined by "," (the same project standing more than once in the list)
+    const ids = String(project).split(',').filter(isUuid).slice(0, 50);
+    if (ids.length) {
+      params.push(ids);
+      where += ` AND t.project_id = ANY($${params.length}::uuid[])`;
+    }
   }
   if (isUuid(mine)) {
     params.push(mine);

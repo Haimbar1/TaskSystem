@@ -4,7 +4,7 @@ import { ensureActingUser, useActingUserId } from '../actingUser.js';
 import { useAppContext } from '../context/AppContext.jsx';
 import { EMPTY_FILTERS } from '../taskFilters.js';
 import { useRecordingActive, openRecorder } from '../lib/activeRecording.js';
-import { useTaskProjects } from '../lib/taskProjects.js';
+import { useTaskProjects, uniqueProjects, inProjectFilter } from '../lib/taskProjects.js';
 
 // The task search bar, shared by the table and both Kanbans (state in AppContext, so it stays when
 // switching views; see taskFilters.js).
@@ -210,13 +210,13 @@ export default function TaskFilters() {
         >
           <option value="">📁 כל הפרויקטים</option>
           <option value="none">ללא פרויקט</option>
-          {projects.map((p) => (
+          {uniqueProjects(projects).map((p) => (
             <option key={p.id} value={p.id}>
               {p.name} ({p.open})
             </option>
           ))}
-          {filters.projectId && filters.projectId !== 'none' && !projects.some((p) => p.id === filters.projectId) && (
-            <option value={filters.projectId}>פרויקט בארכיון</option>
+          {filters.projectId && filters.projectId !== 'none' && !uniqueProjects(projects).some((p) => p.id === filters.projectId) && (
+            <option value={filters.projectId}>{projects.find((p) => inProjectFilter(filters.projectId, p.id))?.name || 'פרויקט בארכיון'}</option>
           )}
         </select>
       )}

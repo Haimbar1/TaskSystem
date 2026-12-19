@@ -101,6 +101,7 @@ export async function processRecordingJob(id, runStartedAt = Date.now()) {
       participants: p.participants || [],
       noTasks: p.no_tasks,
       startedAt: p.started_at,
+      projectId: p.project_id || null,
       runStartedAt,
     });
     console.log(`[recording] job ${id}: done`);

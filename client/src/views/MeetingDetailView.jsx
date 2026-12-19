@@ -10,7 +10,7 @@ import MoveMeetingDialog from '../components/MoveMeetingDialog.jsx';
 import MeetingTasksTracker from '../components/MeetingTasksTracker.jsx';
 import MeetingRecap from '../components/MeetingRecap.jsx';
 import TaskFormModal from '../components/TaskFormModal.jsx';
-import ProjectPicker from '../components/ProjectPicker.jsx';
+import ProjectPicker, { ProjectPill } from '../components/ProjectPicker.jsx';
 import ProjectReviewModal from '../components/ProjectReviewModal.jsx';
 import { useTaskProjects } from '../lib/taskProjects.js';
 import VoiceInput, { appendSpoken } from '../components/VoiceInput.jsx';
@@ -155,7 +155,19 @@ export default function MeetingDetailView() {
 
   return (
     <PageFrame
-      title={m.title || 'ישיבה'}
+      title={
+        <span className="flex flex-wrap items-center gap-2">
+          {/* the meeting's project, at the very top (Haim, 2026-12-19) */}
+          {m.project_id && (m.project_name || projects.find((p) => p.id === m.project_id)?.name) && (
+            <ProjectPill
+              name={projects.find((p) => p.id === m.project_id)?.name || m.project_name}
+              color={projects.find((p) => p.id === m.project_id)?.color || m.project_color}
+              className="text-sm"
+            />
+          )}
+          <span>{m.title || 'ישיבה'}</span>
+        </span>
+      }
       subtitle={`${new Date(m.started_at || m.created_at).toLocaleString('he-IL', { dateStyle: 'medium', timeStyle: 'short' })}${m.created_by_name ? ` · ${m.created_by_name}` : ''}`}
       actions={
         <div className="flex flex-wrap items-center gap-2">

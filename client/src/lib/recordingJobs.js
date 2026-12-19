@@ -121,6 +121,7 @@ async function run(job) {
         hint: job.hint,
         participants: job.participants,
         started_at: job.startedAt || undefined,
+        project_id: job.projectId || undefined,
       };
       job.serverJob = await api.enqueueRecordingJob(job.enqueueParams);
       job.background = true;
@@ -143,6 +144,7 @@ async function run(job) {
       hint: job.hint,
       participants: job.participants,
       started_at: job.startedAt || undefined,
+      project_id: job.projectId || undefined,
     });
     job.result =
       job.kind === 'meeting'

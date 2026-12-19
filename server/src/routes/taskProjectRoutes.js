@@ -58,11 +58,17 @@ router.get('/monday-options', async (req, res) => {
     const linked = await listProjects(req.tenantId, { includeArchived: true });
     const byMonday = new Map(linked.filter((p) => p.monday_item_id && !p.archived_at).map((p) => [String(p.monday_item_id), p.id]));
     const byName = new Map(linked.filter((p) => !p.archived_at).map((p) => [p.name.trim().toLowerCase(), p.id]));
-    res.json(
-      (data.projects || [])
-        .filter((p) => String(p.name || '').trim())
-        .map((p) => ({ id: String(p.id), name: p.name.trim(), project_id: byMonday.get(String(p.id)) || byName.get(p.name.trim().toLowerCase()) || null }))
-    );
+    // each project name once (the board has several items per project — Haim, 2026-12-19); the item
+    // already linked to a project here wins
+    const out = new Map();
+    for (const p of data.projects || []) {
+      const name = String(p.name || '').replace(/\s+/g, ' ').trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      const row = { id: String(p.id), name, project_id: byMonday.get(String(p.id)) || byName.get(key) || null };
+      if (!out.has(key) || (!out.get(key).project_id && row.project_id)) out.set(key, row);
+    }
+    res.json([...out.values()]);
   } catch (err) {
     if (!(err instanceof MondayError)) console.error('GET /api/task-projects/monday-options failed:', err);
     res.json([]);

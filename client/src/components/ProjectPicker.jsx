@@ -14,7 +14,21 @@ const MONDAY = 'monday:';
 export default function ProjectPicker({ value, onChange, currentName = '', className = '' }) {
   const { user } = useAppContext();
   const [projects] = useTaskProjects();
-  const mondayOptions = useMondayProjectOptions(!!user?.hasProjectsBoard).filter((m) => !m.project_id || !projects.some((p) => p.id === m.project_id));
+  // Each name once (Haim, 2026-12-19 — the monday board has several items per project, and the same name
+  // could stand both here and in the monday list): a monday project already listed here isn't repeated.
+  const key = (n) => String(n || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const shownProjects = [];
+  for (const p of projects) {
+    if (p.id === value || !shownProjects.some((x) => key(x.name) === key(p.name))) shownProjects.push(p);
+  }
+  const seen = new Set(shownProjects.map((p) => key(p.name)));
+  const mondayOptions = useMondayProjectOptions(!!user?.hasProjectsBoard).filter((m) => {
+    if (m.project_id && projects.some((p) => p.id === m.project_id)) return false;
+    const k = key(m.name);
+    if (!k || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -95,7 +109,7 @@ export default function ProjectPicker({ value, onChange, currentName = '', class
       >
         <option value="">ללא פרויקט</option>
         {value && !listed && <option value={value}>{currentName || 'פרויקט'} (בארכיון)</option>}
-        {projects.map((p) => (
+        {shownProjects.map((p) => (
           <option key={p.id} value={p.id}>
             {p.name}
           </option>

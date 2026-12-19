@@ -57,15 +57,17 @@ router.post('/transcribe', async (req, res) => {
 //  kind 'tasks'   → a voice note: nothing is saved here, the proposed tasks are returned for review.
 // body: { upload_id, mime, kind, title?, hint?, participants?: [{ user_id?, name, phone? }] }
 router.post('/analyze', async (req, res) => {
-  const { upload_id, upload_ids, file_groups, mime, kind, title, hint, participants = [], no_tasks, started_at } = req.body || {};
+  const { upload_id, upload_ids, file_groups, mime, kind, title, hint, participants = [], no_tasks, started_at, project_id } = req.body || {};
   // one recording, or the pieces of a long one in order
   const ids = Array.isArray(upload_ids) && upload_ids.length ? upload_ids : [upload_id];
   if (!ids.every(isUuid) || !['meeting', 'tasks'].includes(kind)) return res.status(400).json({ error: 'בקשה לא תקינה' });
   try {
+    // the meeting's project, picked in the recording window (Haim, 2026-12-19)
+    const projectId = kind === 'meeting' ? await resolveProjectId(req.tenantId, project_id || null).catch(() => null) : null;
     const out = await analyzeUploads({
       tenantId: req.tenantId,
       creatorId: kind === 'meeting' ? await resolveCreatorId(req) : null,
-      ids, fileGroups: file_groups, mime, kind, title, hint, participants, noTasks: no_tasks, startedAt: started_at,
+      ids, fileGroups: file_groups, mime, kind, title, hint, participants, noTasks: no_tasks, startedAt: started_at, projectId,
     });
     res.status(kind === 'meeting' ? 201 : 200).json(out);
   } catch (err) {
@@ -78,10 +80,11 @@ router.post('/analyze', async (req, res) => {
 // summarizes it by itself (services/recordingJobs.js, kicked off here and finished by the cron if needed),
 // creates the meeting, and the browser can be closed. body: { upload_ids, file_groups?, mime, title?, hint?, participants?, no_tasks? }
 router.post('/jobs', async (req, res) => {
-  const { upload_ids, file_groups, mime, title, hint, participants = [], no_tasks, started_at } = req.body || {};
+  const { upload_ids, file_groups, mime, title, hint, participants = [], no_tasks, started_at, project_id } = req.body || {};
   if (!Array.isArray(upload_ids) || !upload_ids.length || !upload_ids.every(isUuid)) return res.status(400).json({ error: 'בקשה לא תקינה' });
   const creatorId = await resolveCreatorId(req);
-  const job = await enqueueRecordingJob(req.tenantId, creatorId, { upload_ids, file_groups, mime, title, hint, participants, no_tasks, started_at: parseStartedAt(started_at) });
+  const projectId = await resolveProjectId(req.tenantId, project_id || null).catch(() => null);
+  const job = await enqueueRecordingJob(req.tenantId, creatorId, { upload_ids, file_groups, mime, title, hint, participants, no_tasks, started_at: parseStartedAt(started_at), project_id: projectId });
   // Not started here: on Vercel a function is frozen once it has answered, so work started after the answer
   // stalls (it claimed the job, then sat frozen, and the browser's /run found it taken — a 3-minute meeting
   // waited ~6 minutes for the cron, 2026-12-12). The browser's POST /jobs/:id/run does it, the cron backs it up.

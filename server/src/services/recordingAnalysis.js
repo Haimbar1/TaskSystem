@@ -1,6 +1,7 @@
 import { pool } from '../db.js';
 import { transcribe, analyze, matchUser } from './aiClient.js';
 import { speakersForMeeting, MAX_SPEAKERS } from './voiceSamples.js';
+import { ensureProjectSchema } from './taskProjects.js';
 import { attachVoiceClips, getTranscript, readAudio, saveTranscript, finishUpload, getMeeting, replaceParticipants, replaceItems, parseStartedAt } from './meetings.js';
 
 export class HttpError extends Error {
@@ -20,7 +21,7 @@ export class HttpError extends Error {
 export class ContinueLater extends Error {}
 
 // runStartedAt (background jobs only): when this run began — a piece is not started after 60s into the run.
-export async function analyzeUploads({ tenantId, creatorId, ids, fileGroups, mime, kind, title, hint, participants = [], noTasks, startedAt = null, runStartedAt = null }) {
+export async function analyzeUploads({ tenantId, creatorId, ids, fileGroups, mime, kind, title, hint, participants = [], noTasks, startedAt = null, runStartedAt = null, projectId = null }) {
   const parts = [];
   // the participants' voice samples, so their speech is named by their voice (read once, only if needed)
   let speakers = null;
@@ -103,13 +104,19 @@ export async function analyzeUploads({ tenantId, creatorId, ids, fileGroups, mim
     if (u ? chosen.some((c) => c.user_id === u.id) : chosen.some((c) => c.name === name)) continue;
     chosen.push(u ? { user_id: u.id, name: u.name, phone: '' } : { user_id: null, name, phone: '' });
   }
+  // the project picked when the recording was made (Haim, 2026-12-19) — only if it is still this business's
+  const project = /^[0-9a-f-]{36}$/i.test(String(projectId || '')) ? projectId : null;
+  if (project) await ensureProjectSchema();
   const client = await pool.connect();
   let id;
   try {
     await client.query('BEGIN');
     const { rows } = await client.query(
-      'INSERT INTO meetings (tenant_id, title, summary, transcript, created_by, infographic, started_at) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id',
-      [tenantId, String(title || '').trim() || found.title || 'ישיבה', found.summary, transcript, creatorId, found.infographic ? JSON.stringify(found.infographic) : null, parseStartedAt(startedAt)]
+      project
+        ? `INSERT INTO meetings (tenant_id, title, summary, transcript, created_by, infographic, started_at, project_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, (SELECT id FROM task_projects WHERE id = $8::uuid AND tenant_id = $1)) RETURNING id`
+        : 'INSERT INTO meetings (tenant_id, title, summary, transcript, created_by, infographic, started_at) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id',
+      [tenantId, String(title || '').trim() || found.title || 'ישיבה', found.summary, transcript, creatorId, found.infographic ? JSON.stringify(found.infographic) : null, parseStartedAt(startedAt), ...(project ? [project] : [])]
     );
     id = rows[0].id;
     await replaceParticipants(client, id, chosen);

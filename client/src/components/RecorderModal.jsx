@@ -10,6 +10,7 @@ import { startRecordingJob } from '../lib/recordingJobs.js';
 import { setRecordingActive } from '../lib/activeRecording.js';
 import { backupChunk, clearRecordingBackup, findRecordingBackup } from '../lib/recordingBackup.js';
 import VoiceSampleButton from './VoiceSampleButton.jsx';
+import ProjectPicker from './ProjectPicker.jsx';
 
 // Record → questions → analysis → review.
 //  1. record (MediaRecorder; the audio is kept in memory until it's uploaded)
@@ -57,6 +58,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
   const [kind, setKind] = useState(initialKind || 'meeting'); // 'meeting' (from פגישות) | 'tasks' (from the task views: a voice note that becomes tasks)
   const [users, setUsers] = useState([]);
   const [title, setTitle] = useState('');
+  const [projectId, setProjectId] = useState(null); // the meeting's project, picked before the summary (Haim, 2026-12-19)
   const [hint, setHint] = useState('');
     const [picked, setPicked] = useState([]); // user ids
   const [guests, setGuests] = useState([]); // { name, phone }
@@ -431,6 +433,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
       fileGroups: fileGroups.current.reduce((n, g) => n + g.count, 0) === pieces.current.length ? fileGroups.current : [],
       kind,
       title: title.trim(),
+      projectId: kind === 'meeting' ? projectId : null,
       hint,
       participants,
       defaultAssignee,
@@ -667,6 +670,11 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
                       <VoiceInput onText={(t) => setTitle((v) => appendSpoken(v, t))} />
                     </div>
                   </label>
+                  <div className="block text-sm">
+                    <span className="text-gray-700">על איזה פרויקט הישיבה? (לא חובה — אפשר גם אחר כך בדף הפגישה)</span>
+                    <ProjectPicker value={projectId} onChange={setProjectId} className="mt-1" />
+                    <span className="text-xs text-gray-500">המשימות שייווצרו מהישיבה ישויכו לפרויקט הזה</span>
+                  </div>
                   {participantsPicker(peopleCount ? 'מי השתתף? (סומנו בתחילת ההקלטה — אפשר לתקן; יקבלו את הסיכום בוואטסאפ)' : 'מי השתתף? (יקבלו את הסיכום בוואטסאפ)')}
                 </>
               )}

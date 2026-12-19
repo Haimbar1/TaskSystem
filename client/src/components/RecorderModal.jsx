@@ -602,6 +602,11 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
               ) : (
                 <>
                   <p className="text-sm text-gray-600 text-right">הקליטו את הפגישה ותקבלו סיכום ותמלול. סמנו כבר עכשיו מי משתתף — כך המערכת יודעת מי מדבר בתמלול (אפשר גם לסמן בסוף).</p>
+                  {/* the meeting's project, picked at the start (Haim, 2026-12-19); can be changed during and at the end */}
+                  <div className="text-right text-sm">
+                    <span className="text-gray-700">על איזה פרויקט הישיבה? (לא חובה)</span>
+                    <ProjectPicker value={projectId} onChange={setProjectId} className="mt-1" />
+                  </div>
                   {recState === 'idle'
                     ? participantsPicker('מי משתתף בישיבה?')
                     : (
@@ -671,7 +676,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
                     </div>
                   </label>
                   <div className="block text-sm">
-                    <span className="text-gray-700">על איזה פרויקט הישיבה? (לא חובה — אפשר גם אחר כך בדף הפגישה)</span>
+                    <span className="text-gray-700">{projectId ? 'הפרויקט של הישיבה (נבחר בתחילת ההקלטה — אפשר לתקן)' : 'על איזה פרויקט הישיבה? (לא חובה — אפשר גם אחר כך בדף הפגישה)'}</span>
                     <ProjectPicker value={projectId} onChange={setProjectId} className="mt-1" />
                     <span className="text-xs text-gray-500">המשימות שייווצרו מהישיבה ישויכו לפרויקט הזה</span>
                   </div>

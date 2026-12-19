@@ -6,6 +6,7 @@ import { inSendWindowFor, nextSendTime, formatSendTime } from './sendWindow.js';
 import { getMeetingTemplate } from './whatsappTemplates.js';
 import { messageLink, defaultMessageLink } from './messageLink.js';
 import { getStatuses, finalKeys } from './taskStatuses.js';
+import { ensureProjectSchema } from './taskProjects.js';
 
 // Same as migrations/012_meetings.sql (keep in sync), inlined so a serverless deploy creates the
 // tables on first use.
@@ -148,12 +149,17 @@ export async function finishUpload(tenantId, uploadId) {
 }
 
 // A meeting with its participants and action items (due_date comes back as "YYYY-MM-DD").
+// project_id / project_name: the project the meeting is about (services/taskProjects.js), if any.
 export async function getMeeting(tenantId, id) {
   await ensureMeetingTables();
+  await ensureProjectSchema();
   const { rows } = await pool.query(
     `SELECT m.id, m.title, m.summary, m.transcript, m.transcript_formatted, m.infographic, m.recap, m.created_at, m.started_at,
-            COALESCE(m.started_at, m.created_at) AS held_at, m.summary_sent_at, m.created_by, u.name AS created_by_name
-       FROM meetings m LEFT JOIN users u ON u.id = m.created_by WHERE m.id = $1 AND m.tenant_id = $2`,
+            COALESCE(m.started_at, m.created_at) AS held_at, m.summary_sent_at, m.created_by, u.name AS created_by_name,
+            m.project_id, pr.name AS project_name, pr.color AS project_color
+       FROM meetings m LEFT JOIN users u ON u.id = m.created_by
+       LEFT JOIN task_projects pr ON pr.id = m.project_id
+      WHERE m.id = $1 AND m.tenant_id = $2`,
     [id, tenantId]
   );
   if (!rows[0]) return null;
@@ -172,6 +178,7 @@ export async function getMeeting(tenantId, id) {
 // transcript / summary comes back as `snippet`, the words around the first hit.
 export async function listMeetings(tenantId, q = '') {
   await ensureMeetingTables();
+  await ensureProjectSchema();
   const term = String(q || '').trim().slice(0, 100);
   // $2: the business's ending statuses, for the tracking counts (done / overdue tasks of each meeting)
   const params = [tenantId, finalKeys(await getStatuses(tenantId))];
@@ -187,6 +194,8 @@ export async function listMeetings(tenantId, q = '') {
   const { rows } = await pool.query(
     `SELECT m.id, m.title, m.created_at, m.started_at, COALESCE(m.started_at, m.created_at) AS held_at, m.summary_sent_at, ${snippet},
             m.recap->>'topic' AS recap_topic, (m.summary <> '' OR m.transcript <> '') AS has_text,
+            m.project_id, (SELECT pr.name FROM task_projects pr WHERE pr.id = m.project_id) AS project_name,
+            (SELECT pr.color FROM task_projects pr WHERE pr.id = m.project_id) AS project_color,
             (SELECT count(*) FROM meeting_participants p WHERE p.meeting_id = m.id)::int AS participants,
             (SELECT count(*) FROM meeting_action_items i WHERE i.meeting_id = m.id)::int AS items,
             (SELECT count(*) FROM meeting_action_items i WHERE i.meeting_id = m.id AND i.task_id IS NOT NULL)::int AS tasks,

@@ -4,9 +4,10 @@
 // (Sunday to Saturday), this month, or between two dates — on the due, created or completed date —
 // and by person: the tasks someone is responsible for ('assigned', also the "רק שלי" button), opened ('created'), or opened or is responsible for ('mine').
 // `meetingId`: only the tasks made from that meeting's points.
+// `projectId`: only that project's tasks ('none' = the tasks with no project; server services/taskProjects.js).
 // `archived`: also show archived tasks ("כולל ארכיון"; server/src/services/taskArchive.js).
 export const EMPTY_FILTERS = {
-  q: '', period: 'all', dateField: 'due_date', from: '', to: '', archived: false, who: '', whoId: '', meetingId: '',
+  q: '', period: 'all', dateField: 'due_date', from: '', to: '', archived: false, who: '', whoId: '', meetingId: '', projectId: '',
 };
 
 const ymd = (d) =>
@@ -24,6 +25,7 @@ export function filterParams(f) {
     params.meeting = f.meetingId;
     params.archived = 'include';
   }
+  if (f.projectId) params.project = f.projectId;
   if (f.archived) params.archived = 'include';
   const today = new Date();
   let from = '';

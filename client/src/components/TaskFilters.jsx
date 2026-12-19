@@ -4,6 +4,7 @@ import { ensureActingUser, useActingUserId } from '../actingUser.js';
 import { useAppContext } from '../context/AppContext.jsx';
 import { EMPTY_FILTERS } from '../taskFilters.js';
 import { useRecordingActive, openRecorder } from '../lib/activeRecording.js';
+import { useTaskProjects } from '../lib/taskProjects.js';
 
 // The task search bar, shared by the table and both Kanbans (state in AppContext, so it stays when
 // switching views; see taskFilters.js).
@@ -45,6 +46,7 @@ export default function TaskFilters() {
   const { filters, setFilters, user } = useAppContext();
   const [users, setUsers] = useState([]);
   const recActive = useRecordingActive();
+  const [projects] = useTaskProjects();
   // meetings that tasks were made from, for "🗓 סינון לפי פגישה…" (Haim, 2026-12-17: filter the Kanban by meeting)
   const [meetings, setMeetings] = useState([]);
   useEffect(() => {
@@ -91,7 +93,7 @@ export default function TaskFilters() {
     setPickingMe(!me);
     set({ who: 'assigned', whoId: me || '' });
   }
-  const active = filters.q || filters.period !== 'all' || filters.archived || filters.who || filters.meetingId;
+  const active = filters.q || filters.period !== 'all' || filters.archived || filters.who || filters.meetingId || filters.projectId;
   const field = 'border rounded-lg px-2 py-1.5 text-sm bg-white';
 
   return (
@@ -196,6 +198,26 @@ export default function TaskFilters() {
               {new Date(m.held_at || m.created_at).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric' })} · {m.title || 'ישיבה'} ({m.tasks_done}/{m.tasks})
             </option>
           ))}
+        </select>
+      )}
+      {/* "📁 פרויקט" (Haim, 2026-12-19): one project's tasks, or the ones with no project */}
+      {(projects.length > 0 || filters.projectId) && (
+        <select
+          value={filters.projectId || ''}
+          onChange={(e) => set({ projectId: e.target.value })}
+          className={`${field} max-w-[14rem] ${filters.projectId ? 'bg-teal-100 border-teal-300' : ''}`}
+          title="לא חובה: בוחרים פרויקט כדי לראות רק את המשימות שלו"
+        >
+          <option value="">📁 כל הפרויקטים</option>
+          <option value="none">ללא פרויקט</option>
+          {projects.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name} ({p.open})
+            </option>
+          ))}
+          {filters.projectId && filters.projectId !== 'none' && !projects.some((p) => p.id === filters.projectId) && (
+            <option value={filters.projectId}>פרויקט בארכיון</option>
+          )}
         </select>
       )}
       {filters.period === 'range' && (

@@ -2,6 +2,7 @@ import { PRIORITY_COLORS, PRIORITY_LABELS, STATUS_COLOR_OPTIONS } from '../const
 import { useAppContext } from '../context/AppContext.jsx';
 import { isOverdue } from '../utils.js';
 import ArchivedBadge from './ArchivedBadge.jsx';
+import { ProjectPill } from './ProjectPicker.jsx';
 import { isDoneLine, isItemLine, isLegacyList } from '../descriptionLines.js';
 
 // Ticked / total item lines of the description (the same marks the edit window shows as boxes).
@@ -21,7 +22,8 @@ const isTouch = () => typeof window !== 'undefined' && window.matchMedia?.('(hov
 // `showStatus`: a pill with the task's status, for boards whose columns aren't statuses.
 // `marked`: the card the user last clicked / opened / dragged, so they can find where they were
 // after closing the edit window (Haim, 2026-12-05). An overdue task (utils.js isOverdue) is red, with "באיחור" on its due date.
-export default function KanbanCard({ task, onDragStart, onOpen, showAssignees = false, showStatus = false, saving = false, sending = false, marked = false, onMark }) {
+// `showProject` (on by default): the task's project pill — off on the board whose columns are projects.
+export default function KanbanCard({ task, onDragStart, onOpen, showAssignees = false, showStatus = false, showProject = true, saving = false, sending = false, marked = false, onMark }) {
   const { statuses, statusLabel } = useAppContext();
   const overdue = isOverdue(task, statuses);
   const status = statuses.find((s) => s.key === task.status);
@@ -56,6 +58,7 @@ export default function KanbanCard({ task, onDragStart, onOpen, showAssignees = 
       )}
       {saving && <div className="text-xs text-emerald-700">{sending ? 'שומר ושולח עדכון…' : 'שומר…'}</div>}
       <div className="flex items-center flex-wrap gap-1">
+        {showProject && task.project_name && <ProjectPill name={task.project_name} color={task.project_color} />}
         {showStatus && task.status && (
           <span className={`text-xs px-2 py-0.5 rounded-full ${statusColors.badge}`}>
             {statusLabel(task.status)}

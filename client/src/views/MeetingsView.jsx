@@ -6,10 +6,16 @@ import PageFrame from '../components/PageFrame.jsx';
 import { useRecordingActive, openRecorder } from '../lib/activeRecording.js';
 import { findRecordingBackup, clearRecordingBackup } from '../lib/recordingBackup.js';
 import VoiceSamplesModal from '../components/VoiceSamplesModal.jsx';
+import ProjectReviewModal from '../components/ProjectReviewModal.jsx';
+import { ProjectPill } from '../components/ProjectPicker.jsx';
+import { useTaskProjects } from '../lib/taskProjects.js';
 
 // Only meetings are listed here; a voice note that just makes tasks is never saved as a meeting.
 export default function MeetingsView() {
   const { refreshKey, bumpRefresh } = useAppContext();
+  // "🔍 הכנה לישיבה על פרויקט" (Haim, 2026-12-19): a project's tasks laid out for the next meeting
+  const [projects] = useTaskProjects();
+  const [reviewing, setReviewing] = useState(null);
   const [meetings, setMeetings] = useState(null);
   const [error, setError] = useState('');
   const movedMsg = useLocation().state?.moved || ''; // a meeting was just moved to another business
@@ -137,6 +143,21 @@ export default function MeetingsView() {
       subtitle="ישיבות שהוקלטו: סיכום, משתתפים ונקודות לביצוע"
       actions={
         <div className="flex flex-wrap gap-2">
+        {projects.length > 0 && (
+          <select
+            value=""
+            onChange={(e) => setReviewing(projects.find((p) => p.id === e.target.value) || null)}
+            className="px-2 py-2 rounded-lg border border-teal-600 text-teal-700 bg-white text-sm font-medium"
+            title="המשימות של פרויקט אחד, מסודרות לסקירה בישיבה הבאה"
+          >
+            <option value="">🔍 הכנה לישיבה על פרויקט…</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} ({p.open} פתוחות{p.overdue ? `, ${p.overdue} באיחור` : ''})
+              </option>
+            ))}
+          </select>
+        )}
         <button onClick={() => setVoicesOpen(true)} className="px-3 py-2 rounded-lg border border-teal-600 text-teal-700 hover:bg-teal-50 text-sm font-medium" title="דגימת קול לכל משתתף — כדי לזהות מי מדבר בפגישות">
           🗣️ זיהוי קולות
         </button>
@@ -216,7 +237,10 @@ export default function MeetingsView() {
           <div key={m.id} className="flex items-center hover:bg-gray-50">
           <Link to={`/meetings/${m.id}${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`} className="flex-1 flex flex-wrap items-center justify-between gap-2 px-2 py-3 min-w-0">
             <div>
-              <div className="font-medium text-gray-800">{m.title || 'ישיבה'}</div>
+              <div className="font-medium text-gray-800">
+                {m.title || 'ישיבה'}
+                {m.project_name && <ProjectPill name={m.project_name} color={m.project_color} className="mr-2 align-middle" />}
+              </div>
               <div className="text-xs text-gray-500">
                 {new Date(m.held_at || m.created_at).toLocaleString('he-IL', { dateStyle: 'medium', timeStyle: 'short' })} · {m.participants} משתתפים
               </div>
@@ -269,6 +293,7 @@ export default function MeetingsView() {
         ))}
       </div>
       {voicesOpen && <VoiceSamplesModal onClose={() => setVoicesOpen(false)} />}
+      {reviewing && <ProjectReviewModal project={reviewing} onClose={() => setReviewing(null)} />}
     </PageFrame>
   );
 }

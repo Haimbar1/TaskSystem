@@ -3,6 +3,7 @@ import { EMBED_USER_EMAIL, isEmbedUser } from '../embed.js';
 import { PRIORITY_LABELS, FIELD_LABELS } from '../labels.js';
 import { formatDate } from '../dateFormat.js';
 import { getStatuses, statusLabel } from './taskStatuses.js';
+import { projectName } from './taskProjects.js';
 
 // The business's action log ("יומן פעולות" under the gear): who did what — tasks created, changed
 // and deleted, and changes to the business's settings and people. Each row keeps the names as they
@@ -128,6 +129,9 @@ export async function describeFieldChange(tenantId, field, oldValue, newValue) {
     show = (v) => PRIORITY_LABELS[v] || v;
   } else if (field === 'due_date') {
     show = (v) => formatDate(v);
+  } else if (field === 'project_id') {
+    const names = { [oldValue]: await projectName(oldValue), [newValue]: await projectName(newValue) };
+    show = (v) => (v && names[v]) || '—';
   }
   return `${FIELD_LABELS[field] || field}: ${show(oldValue)} ← ${show(newValue)}`;
 }

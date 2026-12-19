@@ -22,4 +22,5 @@ export const FIELD_LABELS = {
   due_date: 'תאריך יעד',
   status: 'סטטוס',
   assignees: 'אחראים',
+  project_id: 'פרויקט',
 };

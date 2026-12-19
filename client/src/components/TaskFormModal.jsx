@@ -8,9 +8,12 @@ import TaskNotes from './TaskNotes.jsx';
 import VoiceInput, { appendSpoken } from './VoiceInput.jsx';
 import TaskAttachments, { uploadAttachment } from './TaskAttachments.jsx';
 import AssigneePicker from './AssigneePicker.jsx';
+import ProjectPicker from './ProjectPicker.jsx';
+import { useTaskProjects } from '../lib/taskProjects.js';
 import { isDoneLine, isItemLine, isLegacyList, hasItems, lineText, toggleLine, toggleItems, typedMarks } from '../descriptionLines.js';
 
-export default function TaskFormModal({ task, onClose, onSaved, onCreated, onDeleted }) {
+// defaultProjectId: a new task opened from a project (the Kanban by project, "סקירת פרויקט") starts in it.
+export default function TaskFormModal({ task, onClose, onSaved, onCreated, onDeleted, defaultProjectId = null }) {
   const isEdit = Boolean(task);
   const { user, statuses, bumpRefresh } = useAppContext();
   // A new task's files wait here until it's created (TaskAttachments); an existing task's upload at
@@ -49,6 +52,9 @@ export default function TaskFormModal({ task, onClose, onSaved, onCreated, onDel
   const [priority, setPriority] = useState(task?.priority || 'normal');
   const [dueDate, setDueDate] = useState(toDateInputValue(task?.due_date));
   const [assigneeIds, setAssigneeIds] = useState((task?.assignees || []).map((a) => a.id));
+  // "פרויקט" (Haim, 2026-12-19): the project the task belongs to, or none
+  const [projectId, setProjectId] = useState(isEdit ? task?.project_id || null : defaultProjectId);
+  const [projects] = useTaskProjects();
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -82,6 +88,7 @@ export default function TaskFormModal({ task, onClose, onSaved, onCreated, onDel
       priority,
       due_date: dueDate || null,
       assignee_ids: assigneeIds,
+      project_id: projectId || null,
     };
     if (isEdit && status && status !== task.status) payload.status = status;
     return payload;
@@ -126,7 +133,14 @@ export default function TaskFormModal({ task, onClose, onSaved, onCreated, onDel
     // changes right away; the server's copy replaces it when it answers, or a failure notice
     // (WhatsAppSentToast) shows then. WhatsApp goes out only with "שלח עדכון בוואטסאפ" ticked.
     if (isEdit) {
-      onSaved?.({ ...task, ...payload, assignees: users.length ? users.filter((u) => assigneeIds.includes(u.id)) : task.assignees });
+      const project = projects.find((p) => p.id === projectId);
+      onSaved?.({
+        ...task,
+        ...payload,
+        assignees: users.length ? users.filter((u) => assigneeIds.includes(u.id)) : task.assignees,
+        project_name: project ? project.name : projectId === task.project_id ? task.project_name : null,
+        project_color: project ? project.color : projectId === task.project_id ? task.project_color : null,
+      });
     }
     onClose();
     const name = title.trim();
@@ -433,6 +447,11 @@ export default function TaskFormModal({ task, onClose, onSaved, onCreated, onDel
               onChange={(e) => setDueDate(e.target.value)}
             />
           </div>
+        </div>
+
+        <div>
+          <label className="block text-sm mb-1">פרויקט</label>
+          <ProjectPicker value={projectId} onChange={setProjectId} currentName={task?.project_name || ''} />
         </div>
 
         <div>

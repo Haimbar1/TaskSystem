@@ -26,14 +26,15 @@ import {
 } from '../services/taskAttachments.js';
 import { PRIORITY_LABELS } from '../labels.js';
 import { autoArchive, ensureArchiveSchema } from '../services/taskArchive.js';
+import { ensureProjectSchema, resolveProjectId, ProjectError } from '../services/taskProjects.js';
 
 const router = Router();
 // Inside Monday every change says who made it (services/auditLog.js) — except creating a task,
 // whose form names its creator itself (created_by below).
 router.use((req, res, next) => (req.method === 'POST' && req.path === '/' ? next() : requireActor(req, res, next)));
 // What PATCH may change (besides assignee_ids and archived): the keys go into the SQL as they are.
-const EDITABLE = ['title', 'description', 'priority', 'due_date', 'status'];
-const SORTABLE = ['title', 'status', 'priority', 'due_date', 'completed_at', 'created_at', 'creator_name'];
+const EDITABLE = ['title', 'description', 'priority', 'due_date', 'status', 'project_id'];
+const SORTABLE = ['title', 'status', 'priority', 'due_date', 'completed_at', 'created_at', 'creator_name', 'project_name'];
 
 // The edit form sends every field back, so compare what it means: a DATE column comes back as a
 // Date but is sent as "2026-09-14", and an empty description is null in one and '' in the other.
@@ -48,15 +49,17 @@ function sameValue(stored, sent) {
   return norm(stored) === norm(sent);
 }
 
-// GET /api/tasks?status=new&assignee=<userId>&creator=<userId>&mine=<userId>&meeting=<meetingId>&sort=due_date&dir=asc&archived=include
+// GET /api/tasks?status=new&assignee=<userId>&creator=<userId>&mine=<userId>&meeting=<meetingId>&project=<projectId|none>&sort=due_date&dir=asc&archived=include
+// - project: only that project's tasks (services/taskProjects.js); 'none' = the tasks with no project
 // - creator: only the tasks that person opened (created_by)
 // - mine: the tasks that person opened OR is responsible for
 // Archived tasks (services/taskArchive.js) only with archived=include, or when asked for by id.
 // TODO: per-column filtering beyond status/assignee (the table view needs it
 // on every column per the spec) — extend the WHERE-building below.
 router.get('/', async (req, res) => {
-  const { id, status, assignee, creator, mine, meeting, q, date_field, from, to, archived, sort = 'created_at', dir = 'desc' } = req.query;
+  const { id, status, assignee, creator, mine, meeting, project, q, date_field, from, to, archived, sort = 'created_at', dir = 'desc' } = req.query;
   await autoArchive(req.tenantId);
+  await ensureProjectSchema();
   const sortDir = dir === 'asc' ? 'ASC' : 'DESC';
 
   const params = [req.tenantId];
@@ -67,6 +70,8 @@ router.get('/', async (req, res) => {
     sortCol = `array_position($${params.length}::text[], t.status)`;
   } else if (sortCol === 'creator_name') {
     sortCol = 'MAX(COALESCE(c.name, c.email))';
+  } else if (sortCol === 'project_name') {
+    sortCol = 'MAX(p.name)';
   }
   let where = 'WHERE t.tenant_id = $1';
   if (id) {
@@ -94,6 +99,12 @@ router.get('/', async (req, res) => {
     params.push(meeting);
     where += ` AND t.id IN (SELECT task_id FROM meeting_action_items WHERE meeting_id = $${params.length} AND task_id IS NOT NULL)`;
   }
+  // "📁 פרויקט" in the search bar, the Kanban by project and "סקירת פרויקט" (Haim, 2026-12-19)
+  if (project === 'none') where += ' AND t.project_id IS NULL';
+  else if (isUuid(project)) {
+    params.push(project);
+    where += ` AND t.project_id = $${params.length}`;
+  }
   if (isUuid(mine)) {
     params.push(mine);
     where += ` AND (t.created_by = $${params.length}
@@ -114,6 +125,7 @@ router.get('/', async (req, res) => {
     const priorityKeys = `$${params.length}`;
     where += ` AND (t.title ILIKE ${like} OR t.description ILIKE ${like}
       OR EXISTS (SELECT 1 FROM task_notes n WHERE n.task_id = t.id AND n.body ILIKE ${like})
+      OR EXISTS (SELECT 1 FROM task_projects sp WHERE sp.id = t.project_id AND sp.name ILIKE ${like})
       OR EXISTS (SELECT 1 FROM task_assignees sa JOIN users su ON su.id = sa.user_id
                  WHERE sa.task_id = t.id AND su.name ILIKE ${like})
       OR t.status = ANY(${statusKeys}::text[]) OR t.priority::text = ANY(${priorityKeys}::text[]))`;
@@ -141,6 +153,7 @@ router.get('/', async (req, res) => {
        (SELECT a.id FROM task_attachments a WHERE a.task_id = t.id AND a.mime_type ~* ${IMAGE_TYPE_SQL}
         ORDER BY a.created_at LIMIT 1) AS thumb_id,
        MAX(COALESCE(c.name, c.email)) AS creator_name,
+       MAX(p.name) AS project_name, MAX(p.color) AS project_color,
        COALESCE(
          json_agg(json_build_object('id', u.id, 'name', u.name, 'email', u.email))
          FILTER (WHERE u.id IS NOT NULL), '[]'
@@ -149,6 +162,7 @@ router.get('/', async (req, res) => {
      LEFT JOIN task_assignees ta ON ta.task_id = t.id
      LEFT JOIN users u ON u.id = ta.user_id
      LEFT JOIN users c ON c.id = t.created_by
+     LEFT JOIN task_projects p ON p.id = t.project_id
      ${where}
      GROUP BY t.id
      ORDER BY ${sortCol} ${sortDir} NULLS LAST`,
@@ -405,10 +419,12 @@ router.post('/', async (req, res) => {
   if (!creatorId) return res.status(400).json({ error: 'created_by is required' });
 
   try {
-    const task = await createTaskRecord(req, creatorId, { title, description, priority, due_date, assignee_ids });
+    const project_id = await resolveProjectId(req.tenantId, req.body.project_id);
+    const task = await createTaskRecord(req, creatorId, { title, description, priority, due_date, assignee_ids, project_id });
     const whatsappUpdate = req.body.send_update ? await sendUpdateAndRecord(req, task) : null;
     res.status(201).json({ ...task, whatsappUpdate });
   } catch (err) {
+    if (err instanceof ProjectError) return res.status(err.status).json({ error: err.message });
     console.error('POST /api/tasks failed:', err);
     res.status(500).json({ error: err.message });
   }
@@ -423,6 +439,13 @@ router.patch('/:id', async (req, res) => {
   }
   await ensureArchiveSchema();
   if (typeof fields.title === 'string') fields.title = fields.title.trim();
+  if (fields.project_id !== undefined) {
+    try {
+      fields.project_id = await resolveProjectId(req.tenantId, fields.project_id);
+    } catch (err) {
+      return res.status(err.status || 400).json({ error: err.message });
+    }
+  }
 
   const { rows: existingRows } = await pool.query(
     'SELECT * FROM tasks WHERE id = $1 AND tenant_id = $2',
@@ -556,8 +579,18 @@ router.patch('/:id', async (req, res) => {
     const { rows: creatorRows } = await pool.query('SELECT COALESCE(name, email) AS name FROM users WHERE id = $1', [
       updated.created_by,
     ]);
+    const { rows: projectRows } = updated.project_id
+      ? await pool.query('SELECT name, color FROM task_projects WHERE id = $1', [updated.project_id])
+      : { rows: [] };
     const whatsappUpdate = send_update ? await sendUpdateAndRecord(req, updated) : null;
-    res.json({ ...updated, assignees: assigneeRows, creator_name: creatorRows[0]?.name || null, whatsappUpdate });
+    res.json({
+      ...updated,
+      assignees: assigneeRows,
+      creator_name: creatorRows[0]?.name || null,
+      project_name: projectRows[0]?.name || null,
+      project_color: projectRows[0]?.color || null,
+      whatsappUpdate,
+    });
   } catch (err) {
     console.error('PATCH /api/tasks/:id failed:', err);
     await client.query('ROLLBACK');

@@ -12,6 +12,7 @@ import {
   ensureMeetingTables, sendMeetingSummary, parseStartedAt,
 } from '../services/meetings.js';
 import { moveTargets, mayMoveTo, targetUsers, moveMeeting } from '../services/meetingMove.js';
+import { resolveProjectId } from '../services/taskProjects.js';
 import { markVoicesToLearn, voicesToLearn, getVoiceClip, learnVoice } from '../services/voiceSamples.js';
 
 const router = Router();
@@ -238,21 +239,32 @@ router.get('/:id', async (req, res) => {
   res.json(m);
 });
 
-// The review screen saves the whole meeting: { title, summary, participants, items }
+// The review screen saves the whole meeting: { title, summary, participants, items, project_id? }
+// project_id: the project the meeting is about ('' / null = none; not sent = unchanged). Its tasks
+// start in that project (create-tasks below).
 router.patch('/:id', async (req, res) => {
   if (!isUuid(req.params.id)) return res.status(404).json({ error: 'לא נמצא' });
   const existing = await getMeeting(req.tenantId, req.params.id);
   if (!existing) return res.status(404).json({ error: 'לא נמצא' });
   const { title, summary, participants, items, started_at } = req.body || {};
+  let projectId = existing.project_id;
+  if (req.body?.project_id !== undefined) {
+    try {
+      projectId = await resolveProjectId(req.tenantId, req.body.project_id);
+    } catch (err) {
+      return res.status(err.status || 400).json({ error: err.message });
+    }
+  }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    await client.query('UPDATE meetings SET title = $1, summary = $2, started_at = $3 WHERE id = $4', [
+    await client.query('UPDATE meetings SET title = $1, summary = $2, started_at = $3, project_id = $5 WHERE id = $4', [
       typeof title === 'string' ? title.trim() : existing.title,
       typeof summary === 'string' ? summary : existing.summary,
       // "מועד הישיבה": sent → that time (empty → back to when it was recorded); not sent → unchanged
       started_at === undefined ? existing.started_at : parseStartedAt(started_at),
       existing.id,
+      projectId,
     ]);
     if (Array.isArray(participants)) await replaceParticipants(client, existing.id, participants);
     if (Array.isArray(items)) await replaceItems(client, existing.id, items);
@@ -273,16 +285,24 @@ router.delete('/:id', async (req, res) => {
   res.status(204).end();
 });
 
-// Turns reviewed action items into tasks. body: { meeting_id?, items: [{ id?, title, description,
+// Turns reviewed action items into tasks. body: { meeting_id?, project_id?, items: [{ id?, title, description,
 // assignee_user_id?, due_date? }] }. A missing assignee / due date simply stays empty (the user can
-// fill them in the task); with meeting_id the items are linked to the tasks they became.
+// fill them in the task); with meeting_id the items are linked to the tasks they became. The tasks go
+// into project_id when sent, else into the meeting's project (Haim, 2026-12-19).
 router.post('/create-tasks', async (req, res) => {
   const { meeting_id, items } = req.body || {};
   if (!Array.isArray(items) || !items.length) return res.status(400).json({ error: 'אין משימות ליצירה' });
   const creatorId = await resolveCreatorId(req);
   if (!creatorId) return res.status(400).json({ error: 'created_by is required' });
-  if (meeting_id && !(isUuid(meeting_id) && (await getMeeting(req.tenantId, meeting_id)))) {
-    return res.status(404).json({ error: 'הישיבה לא נמצאה' });
+  const meeting = meeting_id && isUuid(meeting_id) ? await getMeeting(req.tenantId, meeting_id) : null;
+  if (meeting_id && !meeting) return res.status(404).json({ error: 'הישיבה לא נמצאה' });
+  let projectId = meeting?.project_id || null;
+  if (req.body?.project_id !== undefined) {
+    try {
+      projectId = await resolveProjectId(req.tenantId, req.body.project_id);
+    } catch (err) {
+      return res.status(err.status || 400).json({ error: err.message });
+    }
   }
   const { rows: tenantUsers } = await pool.query('SELECT id FROM users WHERE tenant_id = $1', [req.tenantId]);
   const valid = new Set(tenantUsers.map((u) => u.id));
@@ -297,6 +317,7 @@ router.post('/create-tasks', async (req, res) => {
         description: it.description || null,
         due_date: /^\d{4}-\d{2}-\d{2}$/.test(it.due_date || '') ? it.due_date : null,
         assignee_ids: (Array.isArray(it.assignee_user_ids) ? it.assignee_user_ids : [it.assignee_user_id]).filter((x) => x && valid.has(x)),
+        project_id: projectId,
       });
       created.push(task);
       if (meeting_id && isUuid(it.id)) {

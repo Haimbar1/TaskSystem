@@ -127,6 +127,12 @@ export const api = {
     request(`/api/tasks/${id}/attachments/${attachmentId}/complete`, { method: 'POST' }),
   // Meetings and voice notes (server/src/routes/meetingRoutes.js). created_by is only used inside an
   // embed, where the shared login needs to be told who is acting.
+  // The projects tasks and meetings belong to (server routes/taskProjectRoutes.js)
+  getTaskProjects: (includeArchived = false) => request(`/api/task-projects${includeArchived ? '?archived=include' : ''}`),
+  createTaskProject: (data) => request('/api/task-projects', { method: 'POST', body: JSON.stringify(data) }),
+  updateTaskProject: (id, data) => request(`/api/task-projects/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteTaskProject: (id) => request(`/api/task-projects/${id}`, { method: 'DELETE' }),
+  importMondayProjects: () => request('/api/task-projects/import-monday', { method: 'POST', body: '{}' }),
   getMeetings: (q = '') => request(`/api/meetings${q ? `?q=${encodeURIComponent(q)}` : ''}`),
   // learning a voice from a meeting: the piece's audio (a Blob), and the cut 16kHz WAV sent back
   meetingVoiceClipAudio: async (id, clipId) => {

@@ -2,11 +2,13 @@ import { pool } from '../db.js';
 import { sendWhatsAppMessage } from './whatsapp.js';
 import { PRIORITY_LABELS, FIELD_LABELS } from '../labels.js';
 import { getStatuses, statusLabel } from './taskStatuses.js';
+import { projectName } from './taskProjects.js';
 
 async function formatFieldValue(tenantId, field, value) {
   if (value == null || value === '') return '—';
   if (field === 'status') return statusLabel(await getStatuses(tenantId), value);
   if (field === 'priority') return PRIORITY_LABELS[value] || value;
+  if (field === 'project_id') return (await projectName(value)) || '—';
   return String(value);
 }
 

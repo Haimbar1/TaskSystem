@@ -11,6 +11,7 @@ import PageFrame from '../components/PageFrame.jsx';
 import TaskFilters from '../components/TaskFilters.jsx';
 import { filterParams } from '../taskFilters.js';
 import ArchivedBadge from '../components/ArchivedBadge.jsx';
+import { ProjectPill } from '../components/ProjectPicker.jsx';
 
 // TODO: per-column filtering (the spec asks for sort + filter on every
 // column) — only sorting is wired up so far.
@@ -78,6 +79,7 @@ export default function TableView() {
   const columns = [
     ['title', 'המשימה'],
     ['image', 'תמונה'],
+    ['project_name', 'פרויקט'],
     ['priority', 'עדיפות'],
     ['due_date', 'תאריך יעד'],
     ['status', 'סטטוס'],
@@ -107,6 +109,7 @@ export default function TableView() {
             </div>
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-600">
               <span>{statusLabel(t.status)}</span>
+              {t.project_name && <ProjectPill name={t.project_name} color={t.project_color} />}
               <span>עדיפות: {PRIORITY_LABELS[t.priority]}</span>
               {t.due_date && (
                 <span className={isOverdue(t, statuses) ? 'text-red-700 font-semibold' : ''}>
@@ -160,6 +163,7 @@ export default function TableView() {
               <td className="p-1">
                 <TaskThumb task={t} />
               </td>
+              <td className="p-2">{t.project_name ? <ProjectPill name={t.project_name} color={t.project_color} /> : <span className="text-gray-400">—</span>}</td>
               <td className="p-2">{PRIORITY_LABELS[t.priority]}</td>
               <td className={`p-2 ${isOverdue(t, statuses) ? 'text-red-700 font-semibold' : ''}`}>
                 {formatDate(t.due_date)}

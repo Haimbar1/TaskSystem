@@ -71,6 +71,10 @@ export default function Nav() {
             <NavLink to="/kanban/assignee" className={(s) => `hidden sm:block ${linkClass(s)}`}>
               קנבן לפי אחראי
             </NavLink>
+            {/* The tasks by project (Haim, 2026-12-19) */}
+            <NavLink to="/kanban/project" className={linkClass}>
+              לפי פרויקט
+            </NavLink>
             <NavLink to="/meetings" className={linkClass}>
               פגישות
             </NavLink>

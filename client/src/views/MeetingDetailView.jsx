@@ -10,6 +10,9 @@ import MoveMeetingDialog from '../components/MoveMeetingDialog.jsx';
 import MeetingTasksTracker from '../components/MeetingTasksTracker.jsx';
 import MeetingRecap from '../components/MeetingRecap.jsx';
 import TaskFormModal from '../components/TaskFormModal.jsx';
+import ProjectPicker from '../components/ProjectPicker.jsx';
+import ProjectReviewModal from '../components/ProjectReviewModal.jsx';
+import { useTaskProjects } from '../lib/taskProjects.js';
 import VoiceInput, { appendSpoken } from '../components/VoiceInput.jsx';
 import { useRecordingActive, openRecorder } from '../lib/activeRecording.js';
 
@@ -34,6 +37,8 @@ export default function MeetingDetailView() {
   const navigate = useNavigate();
   const { bumpRefresh, user, statuses, refreshKey } = useAppContext();
   const [moveOpen, setMoveOpen] = useState(false);
+  const [projects] = useTaskProjects();
+  const [reviewProject, setReviewProject] = useState(false);
   const recActive = useRecordingActive();
   const [m, setM] = useState(null);
   const [users, setUsers] = useState([]);
@@ -64,7 +69,7 @@ export default function MeetingDetailView() {
   }, [id, statuses, refreshKey]);
 
   latest.current = m;
-  const payload = (x) => ({ title: x.title, summary: x.summary, participants: x.participants, items: x.items, started_at: x.started_at || null });
+  const payload = (x) => ({ title: x.title, summary: x.summary, participants: x.participants, items: x.items, started_at: x.started_at || null, project_id: x.project_id || null });
   // Saves without reloading the screen from the answer, so what is being typed is never replaced.
   useEffect(() => {
     if (saveState !== 'dirty') return undefined;
@@ -249,6 +254,24 @@ export default function MeetingDetailView() {
             {!m.started_at && <span className="text-xs text-amber-700">זו שעת התמלול — אפשר לתקן לשעה שבה הישיבה התחילה</span>}
           </div>
         </label>
+        {/* the project the meeting is about (Haim, 2026-12-19): its tasks are created in that project */}
+        <div className="block text-sm">
+          <span className="text-gray-700">פרויקט</span>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <ProjectPicker
+              value={m.project_id || null}
+              onChange={(id) => set({ project_id: id })}
+              currentName={m.project_name || ''}
+              className="max-w-sm flex-1"
+            />
+            {m.project_id && (
+              <button type="button" onClick={() => setReviewProject(true)} className="px-2 py-1.5 rounded border border-teal-600 text-teal-700 hover:bg-teal-50 text-xs">
+                🔍 סקירת הפרויקט
+              </button>
+            )}
+          </div>
+          <span className="text-xs text-gray-500">משימות שייווצרו מהישיבה ישויכו לפרויקט הזה</span>
+        </div>
         <label className="block text-sm">
           <span className="text-gray-700">סיכום</span> <VoiceInput onText={(t) => set({ summary: appendSpoken(m.summary, t) })} />
           <textarea value={m.summary} onChange={(e) => set({ summary: e.target.value })} rows={16} className="mt-1 w-full border rounded px-2 py-1.5" />
@@ -389,6 +412,12 @@ export default function MeetingDetailView() {
           </button>
         </div>
 
+        {reviewProject && m.project_id && (
+          <ProjectReviewModal
+            project={projects.find((p) => p.id === m.project_id) || { id: m.project_id, name: m.project_name || 'פרויקט', color: m.project_color }}
+            onClose={() => setReviewProject(false)}
+          />
+        )}
         {openTask && (
           <TaskFormModal
             task={openTask}

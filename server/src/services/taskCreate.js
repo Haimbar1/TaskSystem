@@ -3,6 +3,7 @@ import { EMBED_USER_EMAIL, isEmbedUser } from '../embed.js';
 import { getStatuses } from './taskStatuses.js';
 import { actorFor, recordAction, userNames } from './auditLog.js';
 import { logActivity } from './notifications.js';
+import { ensureProjectSchema } from './taskProjects.js';
 
 // Who is recorded as the creator: the logged-in user, or — inside an embed (shared service user) —
 // the real person picked in the form (created_by). Returns null when an embed request has none.
@@ -17,16 +18,18 @@ export async function resolveCreatorId(req) {
 
 // Creates one task (in the business's first status) with its assignees, and writes the audit and
 // activity log. Shared by POST /api/tasks and the meetings screen. Throws on a DB error.
-export async function createTaskRecord(req, creatorId, { title, description, priority = 'normal', due_date, assignee_ids = [] }) {
+// project_id: already checked to be this business's (taskProjects.resolveProjectId), or null.
+export async function createTaskRecord(req, creatorId, { title, description, priority = 'normal', due_date, assignee_ids = [], project_id = null }) {
   const [firstStatus] = await getStatuses(req.tenantId);
+  if (project_id) await ensureProjectSchema();
   const client = await pool.connect();
   let task;
   try {
     await client.query('BEGIN');
     const { rows } = await client.query(
-      `INSERT INTO tasks (tenant_id, title, description, priority, due_date, created_by, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-      [req.tenantId, title, description, priority, due_date || null, creatorId, firstStatus.key]
+      `INSERT INTO tasks (tenant_id, title, description, priority, due_date, created_by, status, project_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+      [req.tenantId, title, description, priority, due_date || null, creatorId, firstStatus.key, project_id || null]
     );
     task = rows[0];
     for (const userId of assignee_ids) {

@@ -1,7 +1,7 @@
 import express, { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { pool } from '../db.js';
-import { requireActor } from '../services/auditLog.js';
+import { requireActor, actorFor } from '../services/auditLog.js';
 import { resolveCreatorId, createTaskRecord } from '../services/taskCreate.js';
 import { transcribe, formatTranscriptPart, nameSpeakers, makeInfographic, makeRecap, MissingKeyError } from '../services/aiClient.js';
 import { createHash } from 'node:crypto';
@@ -9,7 +9,7 @@ import { analyzeUploads } from '../services/recordingAnalysis.js';
 import { enqueueRecordingJob, getRecordingJob, listOpenRecordingJobs, processRecordingJob, requeueRecordingJob, dismissRecordingJobs } from '../services/recordingJobs.js';
 import {
   CHUNK_MAX_BYTES, saveChunk, readAudio, getTranscript, saveTranscript, finishUpload, getMeeting, listMeetings, splitTranscript, saveFormattedPart, replaceParticipants, replaceItems,
-  ensureMeetingTables, sendMeetingSummary, parseStartedAt,
+  ensureMeetingTables, sendMeetingSummary, parseStartedAt, maySeeMeeting,
 } from '../services/meetings.js';
 import { moveTargets, mayMoveTo, targetUsers, moveMeeting } from '../services/meetingMove.js';
 import { resolveProjectId } from '../services/taskProjects.js';
@@ -19,8 +19,37 @@ const router = Router();
 const isUuid = (s) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(s));
 router.use((req, res, next) => (req.method === 'GET' ? next() : requireActor(req, res, next)));
 
+// "🔒 רק למשתתפים" (Haim, 2026-12-20): a private meeting — its summary, transcript, recap and every action
+// on it — is only for its participants and whoever recorded it. Anyone else gets it as if it weren't
+// there in the list, and a 403 when opening it by link. Its tasks stay visible (tasks routes don't ask).
+const PRIVATE_MSG = 'הפגישה הזאת חסויה — רק המשתתפים בה יכולים לראות אותה';
+async function viewerId(req) {
+  try {
+    return (req.actor || (await actorFor(req))).userId || null;
+  } catch {
+    return null;
+  }
+}
+// The meeting if this person may see it; otherwise answers (404 / 403) and returns null.
+async function openMeeting(req, res, id = req.params.id) {
+  if (!isUuid(id)) {
+    res.status(404).json({ error: 'לא נמצא' });
+    return null;
+  }
+  const m = await getMeeting(req.tenantId, id);
+  if (!m) {
+    res.status(404).json({ error: 'לא נמצא' });
+    return null;
+  }
+  if (!maySeeMeeting(m, await viewerId(req))) {
+    res.status(403).json({ error: PRIVATE_MSG, code: 'meeting-private' });
+    return null;
+  }
+  return m;
+}
+
 router.get('/', async (req, res) => {
-  res.json(await listMeetings(req.tenantId, req.query.q));
+  res.json(await listMeetings(req.tenantId, req.query.q, await viewerId(req)));
 });
 
 // One piece of a recording: the browser slices the audio into <= 3MB parts (PUT, raw bytes).
@@ -57,7 +86,7 @@ router.post('/transcribe', async (req, res) => {
 //  kind 'tasks'   → a voice note: nothing is saved here, the proposed tasks are returned for review.
 // body: { upload_id, mime, kind, title?, hint?, participants?: [{ user_id?, name, phone? }] }
 router.post('/analyze', async (req, res) => {
-  const { upload_id, upload_ids, file_groups, mime, kind, title, hint, participants = [], no_tasks, started_at, project_id } = req.body || {};
+  const { upload_id, upload_ids, file_groups, mime, kind, title, hint, participants = [], no_tasks, started_at, project_id, is_private } = req.body || {};
   // one recording, or the pieces of a long one in order
   const ids = Array.isArray(upload_ids) && upload_ids.length ? upload_ids : [upload_id];
   if (!ids.every(isUuid) || !['meeting', 'tasks'].includes(kind)) return res.status(400).json({ error: 'בקשה לא תקינה' });
@@ -67,7 +96,7 @@ router.post('/analyze', async (req, res) => {
     const out = await analyzeUploads({
       tenantId: req.tenantId,
       creatorId: kind === 'meeting' ? await resolveCreatorId(req) : null,
-      ids, fileGroups: file_groups, mime, kind, title, hint, participants, noTasks: no_tasks, startedAt: started_at, projectId,
+      ids, fileGroups: file_groups, mime, kind, title, hint, participants, noTasks: no_tasks, startedAt: started_at, projectId, isPrivate: is_private === true,
     });
     res.status(kind === 'meeting' ? 201 : 200).json(out);
   } catch (err) {
@@ -80,11 +109,11 @@ router.post('/analyze', async (req, res) => {
 // summarizes it by itself (services/recordingJobs.js, kicked off here and finished by the cron if needed),
 // creates the meeting, and the browser can be closed. body: { upload_ids, file_groups?, mime, title?, hint?, participants?, no_tasks? }
 router.post('/jobs', async (req, res) => {
-  const { upload_ids, file_groups, mime, title, hint, participants = [], no_tasks, started_at, project_id } = req.body || {};
+  const { upload_ids, file_groups, mime, title, hint, participants = [], no_tasks, started_at, project_id, is_private } = req.body || {};
   if (!Array.isArray(upload_ids) || !upload_ids.length || !upload_ids.every(isUuid)) return res.status(400).json({ error: 'בקשה לא תקינה' });
   const creatorId = await resolveCreatorId(req);
   const projectId = await resolveProjectId(req.tenantId, project_id || null).catch(() => null);
-  const job = await enqueueRecordingJob(req.tenantId, creatorId, { upload_ids, file_groups, mime, title, hint, participants, no_tasks, started_at: parseStartedAt(started_at), project_id: projectId });
+  const job = await enqueueRecordingJob(req.tenantId, creatorId, { upload_ids, file_groups, mime, title, hint, participants, no_tasks, started_at: parseStartedAt(started_at), project_id: projectId, is_private: is_private === true });
   // Not started here: on Vercel a function is frozen once it has answered, so work started after the answer
   // stalls (it claimed the job, then sat frozen, and the browser's /run found it taken — a 3-minute meeting
   // waited ~6 minutes for the cron, 2026-12-12). The browser's POST /jobs/:id/run does it, the cron backs it up.
@@ -129,11 +158,10 @@ router.get('/jobs/:id', async (req, res) => {
 // fits the time limit: body { part } from 0; the answer says how many pieces there are, the client goes on
 // until done. A piece is built on the speakers already named in the earlier ones.
 router.post('/:id/format-transcript', async (req, res) => {
-  if (!isUuid(req.params.id)) return res.status(404).json({ error: 'לא נמצא' });
   const part = Number(req.body?.part) || 0;
   try {
-    const m = await getMeeting(req.tenantId, req.params.id);
-    if (!m) return res.status(404).json({ error: 'לא נמצא' });
+    const m = await openMeeting(req, res);
+    if (!m) return;
     const parts = splitTranscript(m.transcript);
     if (!parts.length) return res.status(422).json({ error: 'אין תמלול לסדר' });
     if (part < 0 || part >= parts.length) return res.json({ done: true, total: parts.length });
@@ -192,6 +220,7 @@ router.post('/:id/format-transcript', async (req, res) => {
 // voice sample yet (see voiceSamples.voicesToLearn).
 router.get('/:id/voice-clips/:clipId/audio', async (req, res) => {
   if (!isUuid(req.params.id) || !isUuid(req.params.clipId)) return res.status(404).json({ error: 'לא נמצא' });
+  if (!(await openMeeting(req, res))) return;
   const clip = await getVoiceClip(req.tenantId, req.params.id, req.params.clipId);
   if (!clip) return res.status(404).json({ error: 'לא נמצא' });
   const audio = await readAudio(req.tenantId, clip.upload_id);
@@ -202,6 +231,7 @@ router.get('/:id/voice-clips/:clipId/audio', async (req, res) => {
 });
 router.post('/:id/voice-clips/:clipId/learn', async (req, res) => {
   if (!isUuid(req.params.id) || !isUuid(req.params.clipId)) return res.status(404).json({ error: 'לא נמצא' });
+  if (!(await openMeeting(req, res))) return;
   const clip = await getVoiceClip(req.tenantId, req.params.id, req.params.clipId);
   if (!clip) return res.status(404).json({ error: 'לא נמצא' });
   const buf = Buffer.from(String(req.body?.audio_base64 || ''), 'base64');
@@ -223,6 +253,7 @@ router.post('/:id/move', async (req, res) => {
   const { tenant_id, participants } = req.body || {};
   if (!isUuid(req.params.id)) return res.status(404).json({ error: 'לא נמצא' });
   if (!isUuid(tenant_id) || !(await mayMoveTo(req, tenant_id))) return res.status(403).json({ error: 'אין גישה לעסק הזה' });
+  if (!(await openMeeting(req, res))) return;
   try {
     const ok = await moveMeeting(req.tenantId, req.params.id, tenant_id, Array.isArray(participants) ? participants : []);
     if (!ok) return res.status(404).json({ error: 'לא נמצא' });
@@ -236,20 +267,17 @@ router.post('/:id/move', async (req, res) => {
 });
 
 router.get('/:id', async (req, res) => {
-  if (!isUuid(req.params.id)) return res.status(404).json({ error: 'לא נמצא' });
-  const m = await getMeeting(req.tenantId, req.params.id);
-  if (!m) return res.status(404).json({ error: 'לא נמצא' });
-  res.json(m);
+  const m = await openMeeting(req, res);
+  if (m) res.json(m);
 });
 
 // The review screen saves the whole meeting: { title, summary, participants, items, project_id? }
 // project_id: the project the meeting is about ('' / null = none; not sent = unchanged). Its tasks
 // start in that project (create-tasks below).
 router.patch('/:id', async (req, res) => {
-  if (!isUuid(req.params.id)) return res.status(404).json({ error: 'לא נמצא' });
-  const existing = await getMeeting(req.tenantId, req.params.id);
-  if (!existing) return res.status(404).json({ error: 'לא נמצא' });
-  const { title, summary, participants, items, started_at } = req.body || {};
+  const existing = await openMeeting(req, res);
+  if (!existing) return;
+  const { title, summary, participants, items, started_at, is_private } = req.body || {};
   let projectId = existing.project_id;
   if (req.body?.project_id !== undefined) {
     try {
@@ -261,13 +289,15 @@ router.patch('/:id', async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    await client.query('UPDATE meetings SET title = $1, summary = $2, started_at = $3, project_id = $5 WHERE id = $4', [
+    await client.query('UPDATE meetings SET title = $1, summary = $2, started_at = $3, project_id = $5, is_private = $6 WHERE id = $4', [
       typeof title === 'string' ? title.trim() : existing.title,
       typeof summary === 'string' ? summary : existing.summary,
       // "מועד הישיבה": sent → that time (empty → back to when it was recorded); not sent → unchanged
       started_at === undefined ? existing.started_at : parseStartedAt(started_at),
       existing.id,
       projectId,
+      // "🔒 רק למשתתפים": sent → that; not sent → unchanged
+      typeof is_private === 'boolean' ? is_private : !!existing.is_private,
     ]);
     if (Array.isArray(participants)) await replaceParticipants(client, existing.id, participants);
     if (Array.isArray(items)) await replaceItems(client, existing.id, items);
@@ -282,7 +312,7 @@ router.patch('/:id', async (req, res) => {
 });
 
 router.delete('/:id', async (req, res) => {
-  if (!isUuid(req.params.id)) return res.status(404).json({ error: 'לא נמצא' });
+  if (!(await openMeeting(req, res))) return;
   await ensureMeetingTables();
   await pool.query('DELETE FROM meetings WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
   res.status(204).end();
@@ -297,8 +327,8 @@ router.post('/create-tasks', async (req, res) => {
   if (!Array.isArray(items) || !items.length) return res.status(400).json({ error: 'אין משימות ליצירה' });
   const creatorId = await resolveCreatorId(req);
   if (!creatorId) return res.status(400).json({ error: 'created_by is required' });
-  const meeting = meeting_id && isUuid(meeting_id) ? await getMeeting(req.tenantId, meeting_id) : null;
-  if (meeting_id && !meeting) return res.status(404).json({ error: 'הישיבה לא נמצאה' });
+  const meeting = meeting_id ? await openMeeting(req, res, meeting_id) : null;
+  if (meeting_id && !meeting) return;
   let projectId = meeting?.project_id || null;
   if (req.body?.project_id !== undefined) {
     try {
@@ -336,9 +366,8 @@ router.post('/create-tasks', async (req, res) => {
 
 // (Re)makes the infographic from the saved summary — for older meetings and after the summary was rewritten.
 router.post('/:id/infographic', async (req, res) => {
-  if (!isUuid(req.params.id)) return res.status(404).json({ error: 'לא נמצא' });
-  const m = await getMeeting(req.tenantId, req.params.id);
-  if (!m) return res.status(404).json({ error: 'לא נמצא' });
+  const m = await openMeeting(req, res);
+  if (!m) return;
   if (!m.summary.trim()) return res.status(400).json({ error: 'אין סיכום ליצירת אינפוגרפיקה' });
   try {
     const infographic = await makeInfographic(req.tenantId, m.summary, m.title);
@@ -354,9 +383,8 @@ router.post('/:id/infographic', async (req, res) => {
 // made from, so the page can tell when the summary changed since. ?force=1 makes it again.
 const recapBasis = (m) => createHash('md5').update(`${m.title}\n${m.summary.trim() || m.transcript}`).digest('hex').slice(0, 16);
 router.post('/:id/recap', async (req, res) => {
-  if (!isUuid(req.params.id)) return res.status(404).json({ error: 'לא נמצא' });
-  const m = await getMeeting(req.tenantId, req.params.id);
-  if (!m) return res.status(404).json({ error: 'לא נמצא' });
+  const m = await openMeeting(req, res);
+  if (!m) return;
   if (m.recap && !req.query.force) return res.json({ recap: m.recap });
   if (!m.summary.trim() && !m.transcript.trim()) return res.status(400).json({ error: 'אין סיכום או תמלול ליצירת תקציר' });
   try {
@@ -369,16 +397,14 @@ router.post('/:id/recap', async (req, res) => {
 });
 // Whether the summary (or title) changed since the recap was made.
 router.get('/:id/recap-basis', async (req, res) => {
-  if (!isUuid(req.params.id)) return res.status(404).json({ error: 'לא נמצא' });
-  const m = await getMeeting(req.tenantId, req.params.id);
-  if (!m) return res.status(404).json({ error: 'לא נמצא' });
+  const m = await openMeeting(req, res);
+  if (!m) return;
   res.json({ basis: recapBasis(m) });
 });
 
 router.post('/:id/send-summary', async (req, res) => {
-  if (!isUuid(req.params.id)) return res.status(404).json({ error: 'לא נמצא' });
-  const m = await getMeeting(req.tenantId, req.params.id);
-  if (!m) return res.status(404).json({ error: 'לא נמצא' });
+  const m = await openMeeting(req, res);
+  if (!m) return;
   if (!m.participants.length) return res.status(400).json({ error: 'אין משתתפים' });
   // the infographic PDF drawn by the browser, base64 (optional; up to ~3 MB)
   let pdf = null;

@@ -274,6 +274,7 @@ export default function MeetingsView() {
           <Link to={`/meetings/${m.id}${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`} className="flex-1 flex flex-wrap items-center justify-between gap-2 px-2 py-3 min-w-0">
             <div>
               <div className="font-medium text-gray-800">
+                {m.is_private && <span title="פגישה חסויה — רק המשתתפים רואים אותה">🔒 </span>}
                 {m.title || 'ישיבה'}
                 {m.project_name && <ProjectPill name={m.project_name} color={m.project_color} className="mr-2 align-middle" />}
               </div>

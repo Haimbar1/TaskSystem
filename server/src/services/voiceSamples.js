@@ -1,4 +1,5 @@
 import { pool } from '../db.js';
+import { ensureMeetingTables } from './meetings.js';
 
 // Voice samples (Haim, 2026-12-12 — "recognize by the voice across meetings"): a few seconds of a person
 // speaking, kept per user. A meeting's transcription sends the samples of its participants (up to 4 — the
@@ -19,8 +20,10 @@ export const MAX_SPEAKERS = 4;
 
 export async function listVoices(tenantId) {
   await ensure();
+  await ensureMeetingTables(); // meetings.is_private
+  // a private meeting's name isn't shown here (only its participants see it — Haim, 2026-12-20)
   const { rows } = await pool.query(
-    `SELECT u.id, u.voice_at, u.voice_from_meeting, m.title AS voice_meeting_title
+    `SELECT u.id, u.voice_at, u.voice_from_meeting, CASE WHEN m.is_private THEN 'פגישה חסויה' ELSE m.title END AS voice_meeting_title
        FROM users u LEFT JOIN meetings m ON m.id = u.voice_from_meeting
       WHERE u.tenant_id = $1 AND u.voice_sample IS NOT NULL`,
     [tenantId]

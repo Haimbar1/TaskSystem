@@ -2,6 +2,8 @@ import express, { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { pool } from '../db.js';
 import { requireActor, actorFor } from '../services/auditLog.js';
+import { syncPortalMembers } from '../portalProvision.js';
+import { getEmbedToken } from '../embed.js';
 import { resolveCreatorId, createTaskRecord } from '../services/taskCreate.js';
 import { transcribe, formatTranscriptPart, nameSpeakers, makeInfographic, makeRecap, MissingKeyError } from '../services/aiClient.js';
 import { createHash } from 'node:crypto';
@@ -9,7 +11,7 @@ import { analyzeUploads } from '../services/recordingAnalysis.js';
 import { enqueueRecordingJob, getRecordingJob, listOpenRecordingJobs, processRecordingJob, requeueRecordingJob, dismissRecordingJobs } from '../services/recordingJobs.js';
 import {
   CHUNK_MAX_BYTES, saveChunk, readAudio, getTranscript, saveTranscript, finishUpload, getMeeting, listMeetings, splitTranscript, saveFormattedPart, replaceParticipants, replaceItems,
-  ensureMeetingTables, sendMeetingSummary, parseStartedAt, maySeeMeeting,
+  ensureMeetingTables, sendMeetingSummary, parseStartedAt, maySeeMeeting, isMeetingManager,
 } from '../services/meetings.js';
 import { moveTargets, mayMoveTo, targetUsers, moveMeeting } from '../services/meetingMove.js';
 import { resolveProjectId } from '../services/taskProjects.js';
@@ -30,6 +32,17 @@ async function viewerId(req) {
     return null;
   }
 }
+// A "👁 מנהל פגישות" (set by the super admin in the portal — Haim, 2026-12-20) sees every meeting. The
+// list is read from the portal at most once a minute (syncPortalMembers).
+async function seesAll(req, userId) {
+  if (!userId) return false;
+  try {
+    if (!(await getEmbedToken(req.tenantId))) await syncPortalMembers(req.tenantId);
+  } catch {
+    /* the last list read stays */
+  }
+  return isMeetingManager(req.tenantId, userId).catch(() => false);
+}
 // The meeting if this person may see it; otherwise answers (404 / 403) and returns null.
 async function openMeeting(req, res, id = req.params.id) {
   if (!isUuid(id)) {
@@ -41,7 +54,8 @@ async function openMeeting(req, res, id = req.params.id) {
     res.status(404).json({ error: 'לא נמצא' });
     return null;
   }
-  if (!maySeeMeeting(m, await viewerId(req))) {
+  const viewer = await viewerId(req);
+  if (!maySeeMeeting(m, viewer, { allMeetings: await seesAll(req, viewer) })) {
     res.status(403).json({ error: PRIVATE_MSG, code: 'meeting-private' });
     return null;
   }
@@ -49,7 +63,8 @@ async function openMeeting(req, res, id = req.params.id) {
 }
 
 router.get('/', async (req, res) => {
-  res.json(await listMeetings(req.tenantId, req.query.q, await viewerId(req)));
+  const viewer = await viewerId(req);
+  res.json(await listMeetings(req.tenantId, req.query.q, viewer, { allMeetings: await seesAll(req, viewer) }));
 });
 
 // One piece of a recording: the browser slices the audio into <= 3MB parts (PUT, raw bytes).

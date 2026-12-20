@@ -1,5 +1,6 @@
 import jwt from 'jsonwebtoken';
 import { pool } from './db.js';
+import { ensureMeetingTables } from './services/meetings.js';
 
 // The portal is the single place where businesses and their members are managed. Its SSO token
 // carries the business (portal tenant id/name) and the person's role in it; this makes sure the
@@ -100,6 +101,23 @@ export async function portalSignIn(email) {
   }
 }
 
+async function saveMeetingManagers(tenantId, emails) {
+  await ensureMeetingTables();
+  const list = [...new Set(emails.map((e) => String(e || '').toLowerCase().trim()).filter(Boolean))];
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('DELETE FROM meeting_managers WHERE tenant_id = $1', [tenantId]);
+    for (const email of list) await client.query('INSERT INTO meeting_managers (tenant_id, email) VALUES ($1, $2) ON CONFLICT DO NOTHING', [tenantId, email]);
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 // Gives a local row to every portal member who may open this app in the business but hasn't signed
 // in yet, so they can be assigned tasks and get a phone filled in. Only adds: an existing user's
 // name/role/phone are never touched. Throttled per business; silent on any failure (the list just
@@ -138,6 +156,8 @@ export async function syncPortalMembers(tenantId) {
       );
       added += rowCount;
     }
+    // "👁 מנהל פגישות" (set by the super admin in the portal — Haim, 2026-12-20): who sees every meeting
+    await saveMeetingManagers(tenantId, (Array.isArray(members) ? members : []).filter((m) => m.sees_all_meetings).map((m) => m.email));
     return added;
   } catch (err) {
     console.warn('[portal] syncing the business members failed:', err?.message);

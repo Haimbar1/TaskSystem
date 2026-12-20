@@ -28,6 +28,13 @@ ALTER TABLE meetings ADD COLUMN IF NOT EXISTS infographic JSONB;
 ALTER TABLE meetings ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ;
 -- the AI recap shown at the top of the meeting (Haim, 2026-12-17): { topic, points, decisions, based_on }
 ALTER TABLE meetings ADD COLUMN IF NOT EXISTS recap JSONB;
+-- "👁 מנהל פגישות" (Haim, 2026-12-20): who sees every meeting of the business — set by the super admin in
+-- the portal, copied here by portalProvision.syncPortalMembers (by e-mail, so a super admin counts too)
+CREATE TABLE IF NOT EXISTS meeting_managers (
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  PRIMARY KEY (tenant_id, email)
+);
 -- (unused since every meeting is participants-only — Haim, 2026-12-20; kept so old deploys still match)
 ALTER TABLE meetings ADD COLUMN IF NOT EXISTS is_private BOOLEAN NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS meetings_tenant_created ON meetings (tenant_id, created_at DESC);
@@ -181,20 +188,36 @@ export async function getMeeting(tenantId, id) {
 // Every meeting is seen only by its participants and by whoever recorded it (Haim, 2026-12-20: "all the
 // meetings are private — whoever wasn't in it doesn't see it, its summary or its transcript"; its tasks
 // stay visible to everyone as usual).
-export function maySeeMeeting(m, viewerId) {
+export function maySeeMeeting(m, viewerId, { allMeetings = false } = {}) {
   if (!m || !viewerId) return false;
+  if (allMeetings) return true;
   return m.created_by === viewerId || (m.participants || []).some((p) => p.user_id === viewerId);
 }
 
-// viewerId: the person looking (auditLog.actorFor) — only the meetings they took part in or recorded.
-export async function listMeetings(tenantId, q = '', viewerId = null) {
+// Is this person a "👁 מנהל פגישות" of the business (sees every meeting)?
+export async function isMeetingManager(tenantId, userId) {
+  if (!/^[0-9a-f-]{36}$/i.test(String(userId || ''))) return false;
+  await ensureMeetingTables();
+  const { rows } = await pool.query(
+    `SELECT 1 FROM meeting_managers mm JOIN users u ON lower(u.email) = mm.email
+      WHERE mm.tenant_id = $1 AND u.id = $2 LIMIT 1`,
+    [tenantId, userId]
+  );
+  return !!rows[0];
+}
+
+// viewerId: the person looking (auditLog.actorFor) — only the meetings they took part in or recorded;
+// allMeetings: a "👁 מנהל פגישות", who sees them all.
+export async function listMeetings(tenantId, q = '', viewerId = null, { allMeetings = false } = {}) {
   await ensureMeetingTables();
   await ensureProjectSchema();
   const term = String(q || '').trim().slice(0, 100);
   // $2: the business's ending statuses, for the tracking counts (done / overdue tasks of each meeting)
   // $3: the viewer — only the meetings they took part in or recorded
   const params = [tenantId, finalKeys(await getStatuses(tenantId)), /^[0-9a-f-]{36}$/i.test(String(viewerId || '')) ? viewerId : null];
-  let where = ` AND (m.created_by = $3::uuid
+  let where = allMeetings
+    ? ' AND $3::uuid IS NOT DISTINCT FROM $3::uuid'
+    : ` AND (m.created_by = $3::uuid
                 OR EXISTS (SELECT 1 FROM meeting_participants vp WHERE vp.meeting_id = m.id AND vp.user_id = $3::uuid))`;
   let snippet = "''::text AS snippet";
   if (term) {

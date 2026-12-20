@@ -1,4 +1,3 @@
--- "🔒 רק למשתתפים" (Haim, 2026-12-20): a meeting only its participants (and whoever recorded it) can see —
--- the meeting, its summary and transcript. Its tasks stay visible as usual.
--- Same as the CREATE statements in src/services/meetings.js (keep in sync).
+-- (Unused: since 2026-12-20 every meeting is seen only by its participants and whoever recorded it, with
+-- no per-meeting setting. Kept so databases that already ran it match.)
 ALTER TABLE meetings ADD COLUMN IF NOT EXISTS is_private BOOLEAN NOT NULL DEFAULT false;

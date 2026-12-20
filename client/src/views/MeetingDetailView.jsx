@@ -69,7 +69,7 @@ export default function MeetingDetailView() {
   }, [id, statuses, refreshKey]);
 
   latest.current = m;
-  const payload = (x) => ({ title: x.title, summary: x.summary, participants: x.participants, items: x.items, started_at: x.started_at || null, project_id: x.project_id || null, is_private: !!x.is_private });
+  const payload = (x) => ({ title: x.title, summary: x.summary, participants: x.participants, items: x.items, started_at: x.started_at || null, project_id: x.project_id || null });
   // Saves without reloading the screen from the answer, so what is being typed is never replaced.
   useEffect(() => {
     if (saveState !== 'dirty') return undefined;
@@ -166,11 +166,6 @@ export default function MeetingDetailView() {
             />
           )}
           <span>{m.title || 'ישיבה'}</span>
-          {m.is_private && (
-            <span className="text-xs px-2 py-0.5 rounded-full border border-amber-300 bg-amber-50 text-amber-800 whitespace-nowrap" title="רק המשתתפים רואים את הפגישה הזאת">
-              🔒 חסויה
-            </span>
-          )}
         </span>
       }
       subtitle={`${new Date(m.started_at || m.created_at).toLocaleString('he-IL', { dateStyle: 'medium', timeStyle: 'short' })}${m.created_by_name ? ` · ${m.created_by_name}` : ''}`}
@@ -289,16 +284,6 @@ export default function MeetingDetailView() {
           </div>
           <span className="text-xs text-gray-500">משימות שייווצרו מהישיבה ישויכו לפרויקט הזה</span>
         </div>
-        {/* "🔒 פגישה חסויה" (Haim, 2026-12-20): only the participants (and whoever recorded it) see the meeting */}
-        <label className="flex items-start gap-2 text-sm cursor-pointer">
-          <input type="checkbox" checked={!!m.is_private} onChange={(e) => set({ is_private: e.target.checked })} className="mt-1" />
-          <span>
-            🔒 <b>פגישה חסויה — רק המשתתפים יראו אותה</b>
-            <span className="block text-xs text-gray-500">
-              מי שלא ברשימת המשתתפים (וגם לא הקליט את הפגישה) לא יראה אותה ברשימת הפגישות, ולא את הסיכום והתמלול. המשימות שנוצרו ממנה יופיעו כרגיל.
-            </span>
-          </span>
-        </label>
         <label className="block text-sm">
           <span className="text-gray-700">סיכום</span> <VoiceInput onText={(t) => set({ summary: appendSpoken(m.summary, t) })} />
           <textarea value={m.summary} onChange={(e) => set({ summary: e.target.value })} rows={16} className="mt-1 w-full border rounded px-2 py-1.5" />

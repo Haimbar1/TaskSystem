@@ -19,10 +19,10 @@ const router = Router();
 const isUuid = (s) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(s));
 router.use((req, res, next) => (req.method === 'GET' ? next() : requireActor(req, res, next)));
 
-// "🔒 רק למשתתפים" (Haim, 2026-12-20): a private meeting — its summary, transcript, recap and every action
-// on it — is only for its participants and whoever recorded it. Anyone else gets it as if it weren't
-// there in the list, and a 403 when opening it by link. Its tasks stay visible (tasks routes don't ask).
-const PRIVATE_MSG = 'הפגישה הזאת חסויה — רק המשתתפים בה יכולים לראות אותה';
+// Every meeting (Haim, 2026-12-20) — its summary, transcript, recap and every action on it — is only for
+// its participants and whoever recorded it. Anyone else doesn't get it in the list, and gets a 403 when
+// opening it by link. Its tasks stay visible (the tasks routes don't ask).
+const PRIVATE_MSG = 'רק מי שהשתתף בפגישה הזאת יכול לראות אותה';
 async function viewerId(req) {
   try {
     return (req.actor || (await actorFor(req))).userId || null;
@@ -86,7 +86,7 @@ router.post('/transcribe', async (req, res) => {
 //  kind 'tasks'   → a voice note: nothing is saved here, the proposed tasks are returned for review.
 // body: { upload_id, mime, kind, title?, hint?, participants?: [{ user_id?, name, phone? }] }
 router.post('/analyze', async (req, res) => {
-  const { upload_id, upload_ids, file_groups, mime, kind, title, hint, participants = [], no_tasks, started_at, project_id, is_private } = req.body || {};
+  const { upload_id, upload_ids, file_groups, mime, kind, title, hint, participants = [], no_tasks, started_at, project_id } = req.body || {};
   // one recording, or the pieces of a long one in order
   const ids = Array.isArray(upload_ids) && upload_ids.length ? upload_ids : [upload_id];
   if (!ids.every(isUuid) || !['meeting', 'tasks'].includes(kind)) return res.status(400).json({ error: 'בקשה לא תקינה' });
@@ -96,7 +96,7 @@ router.post('/analyze', async (req, res) => {
     const out = await analyzeUploads({
       tenantId: req.tenantId,
       creatorId: kind === 'meeting' ? await resolveCreatorId(req) : null,
-      ids, fileGroups: file_groups, mime, kind, title, hint, participants, noTasks: no_tasks, startedAt: started_at, projectId, isPrivate: is_private === true,
+      ids, fileGroups: file_groups, mime, kind, title, hint, participants, noTasks: no_tasks, startedAt: started_at, projectId,
     });
     res.status(kind === 'meeting' ? 201 : 200).json(out);
   } catch (err) {
@@ -109,11 +109,11 @@ router.post('/analyze', async (req, res) => {
 // summarizes it by itself (services/recordingJobs.js, kicked off here and finished by the cron if needed),
 // creates the meeting, and the browser can be closed. body: { upload_ids, file_groups?, mime, title?, hint?, participants?, no_tasks? }
 router.post('/jobs', async (req, res) => {
-  const { upload_ids, file_groups, mime, title, hint, participants = [], no_tasks, started_at, project_id, is_private } = req.body || {};
+  const { upload_ids, file_groups, mime, title, hint, participants = [], no_tasks, started_at, project_id } = req.body || {};
   if (!Array.isArray(upload_ids) || !upload_ids.length || !upload_ids.every(isUuid)) return res.status(400).json({ error: 'בקשה לא תקינה' });
   const creatorId = await resolveCreatorId(req);
   const projectId = await resolveProjectId(req.tenantId, project_id || null).catch(() => null);
-  const job = await enqueueRecordingJob(req.tenantId, creatorId, { upload_ids, file_groups, mime, title, hint, participants, no_tasks, started_at: parseStartedAt(started_at), project_id: projectId, is_private: is_private === true });
+  const job = await enqueueRecordingJob(req.tenantId, creatorId, { upload_ids, file_groups, mime, title, hint, participants, no_tasks, started_at: parseStartedAt(started_at), project_id: projectId });
   // Not started here: on Vercel a function is frozen once it has answered, so work started after the answer
   // stalls (it claimed the job, then sat frozen, and the browser's /run found it taken — a 3-minute meeting
   // waited ~6 minutes for the cron, 2026-12-12). The browser's POST /jobs/:id/run does it, the cron backs it up.
@@ -277,7 +277,7 @@ router.get('/:id', async (req, res) => {
 router.patch('/:id', async (req, res) => {
   const existing = await openMeeting(req, res);
   if (!existing) return;
-  const { title, summary, participants, items, started_at, is_private } = req.body || {};
+  const { title, summary, participants, items, started_at } = req.body || {};
   let projectId = existing.project_id;
   if (req.body?.project_id !== undefined) {
     try {
@@ -289,15 +289,13 @@ router.patch('/:id', async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    await client.query('UPDATE meetings SET title = $1, summary = $2, started_at = $3, project_id = $5, is_private = $6 WHERE id = $4', [
+    await client.query('UPDATE meetings SET title = $1, summary = $2, started_at = $3, project_id = $5 WHERE id = $4', [
       typeof title === 'string' ? title.trim() : existing.title,
       typeof summary === 'string' ? summary : existing.summary,
       // "מועד הישיבה": sent → that time (empty → back to when it was recorded); not sent → unchanged
       started_at === undefined ? existing.started_at : parseStartedAt(started_at),
       existing.id,
       projectId,
-      // "🔒 רק למשתתפים": sent → that; not sent → unchanged
-      typeof is_private === 'boolean' ? is_private : !!existing.is_private,
     ]);
     if (Array.isArray(participants)) await replaceParticipants(client, existing.id, participants);
     if (Array.isArray(items)) await replaceItems(client, existing.id, items);

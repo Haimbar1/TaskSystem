@@ -21,7 +21,7 @@ export class HttpError extends Error {
 export class ContinueLater extends Error {}
 
 // runStartedAt (background jobs only): when this run began — a piece is not started after 60s into the run.
-export async function analyzeUploads({ tenantId, creatorId, ids, fileGroups, mime, kind, title, hint, participants = [], noTasks, startedAt = null, runStartedAt = null, projectId = null, isPrivate = false }) {
+export async function analyzeUploads({ tenantId, creatorId, ids, fileGroups, mime, kind, title, hint, participants = [], noTasks, startedAt = null, runStartedAt = null, projectId = null }) {
   const parts = [];
   // the participants' voice samples, so their speech is named by their voice (read once, only if needed)
   let speakers = null;
@@ -119,8 +119,6 @@ export async function analyzeUploads({ tenantId, creatorId, ids, fileGroups, mim
       [tenantId, String(title || '').trim() || found.title || 'ישיבה', found.summary, transcript, creatorId, found.infographic ? JSON.stringify(found.infographic) : null, parseStartedAt(startedAt), ...(project ? [project] : [])]
     );
     id = rows[0].id;
-    // "🔒 רק למשתתפים", ticked in the recording window (Haim, 2026-12-20)
-    if (isPrivate) await client.query('UPDATE meetings SET is_private = true WHERE id = $1', [id]);
     await replaceParticipants(client, id, chosen);
     await replaceItems(client, id, items);
     await client.query('COMMIT');

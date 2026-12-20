@@ -28,8 +28,7 @@ ALTER TABLE meetings ADD COLUMN IF NOT EXISTS infographic JSONB;
 ALTER TABLE meetings ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ;
 -- the AI recap shown at the top of the meeting (Haim, 2026-12-17): { topic, points, decisions, based_on }
 ALTER TABLE meetings ADD COLUMN IF NOT EXISTS recap JSONB;
--- "🔒 רק למשתתפים" (Haim, 2026-12-20): only the participants (and whoever recorded it) see the meeting,
--- its summary and transcript; its tasks stay visible to everyone as usual
+-- (unused since every meeting is participants-only — Haim, 2026-12-20; kept so old deploys still match)
 ALTER TABLE meetings ADD COLUMN IF NOT EXISTS is_private BOOLEAN NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS meetings_tenant_created ON meetings (tenant_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS meeting_participants (
@@ -158,7 +157,7 @@ export async function getMeeting(tenantId, id) {
   await ensureProjectSchema();
   const { rows } = await pool.query(
     `SELECT m.id, m.title, m.summary, m.transcript, m.transcript_formatted, m.infographic, m.recap, m.created_at, m.started_at,
-            COALESCE(m.started_at, m.created_at) AS held_at, m.summary_sent_at, m.created_by, u.name AS created_by_name, m.is_private,
+            COALESCE(m.started_at, m.created_at) AS held_at, m.summary_sent_at, m.created_by, u.name AS created_by_name,
             m.project_id, pr.name AS project_name, pr.color AS project_color
        FROM meetings m LEFT JOIN users u ON u.id = m.created_by
        LEFT JOIN task_projects pr ON pr.id = m.project_id
@@ -179,23 +178,23 @@ export async function getMeeting(tenantId, id) {
 
 // q: free-text search over title, summary, the full transcript (what someone said) and the project's name; a match in the
 // transcript / summary comes back as `snippet`, the words around the first hit.
-// A meeting marked "🔒 רק למשתתפים" is seen only by its participants and by whoever recorded it.
+// Every meeting is seen only by its participants and by whoever recorded it (Haim, 2026-12-20: "all the
+// meetings are private — whoever wasn't in it doesn't see it, its summary or its transcript"; its tasks
+// stay visible to everyone as usual).
 export function maySeeMeeting(m, viewerId) {
-  if (!m) return false;
-  if (!m.is_private) return true;
-  if (!viewerId) return false;
+  if (!m || !viewerId) return false;
   return m.created_by === viewerId || (m.participants || []).some((p) => p.user_id === viewerId);
 }
 
-// viewerId: the person looking (auditLog.actorFor) — a private meeting they're not part of is left out.
+// viewerId: the person looking (auditLog.actorFor) — only the meetings they took part in or recorded.
 export async function listMeetings(tenantId, q = '', viewerId = null) {
   await ensureMeetingTables();
   await ensureProjectSchema();
   const term = String(q || '').trim().slice(0, 100);
   // $2: the business's ending statuses, for the tracking counts (done / overdue tasks of each meeting)
-  // $3: the viewer, for the private meetings
+  // $3: the viewer — only the meetings they took part in or recorded
   const params = [tenantId, finalKeys(await getStatuses(tenantId)), /^[0-9a-f-]{36}$/i.test(String(viewerId || '')) ? viewerId : null];
-  let where = ` AND (NOT m.is_private OR m.created_by = $3::uuid
+  let where = ` AND (m.created_by = $3::uuid
                 OR EXISTS (SELECT 1 FROM meeting_participants vp WHERE vp.meeting_id = m.id AND vp.user_id = $3::uuid))`;
   let snippet = "''::text AS snippet";
   if (term) {
@@ -208,7 +207,7 @@ export async function listMeetings(tenantId, q = '', viewerId = null) {
   }
   const { rows } = await pool.query(
     `SELECT m.id, m.title, m.created_at, m.started_at, COALESCE(m.started_at, m.created_at) AS held_at, m.summary_sent_at, ${snippet},
-            m.recap->>'topic' AS recap_topic, (m.summary <> '' OR m.transcript <> '') AS has_text, m.is_private,
+            m.recap->>'topic' AS recap_topic, (m.summary <> '' OR m.transcript <> '') AS has_text,
             m.project_id, (SELECT pr.name FROM task_projects pr WHERE pr.id = m.project_id) AS project_name,
             (SELECT pr.color FROM task_projects pr WHERE pr.id = m.project_id) AS project_color,
             (SELECT count(*) FROM meeting_participants p WHERE p.meeting_id = m.id)::int AS participants,

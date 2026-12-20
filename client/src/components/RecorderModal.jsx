@@ -59,7 +59,6 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
   const [users, setUsers] = useState([]);
   const [title, setTitle] = useState('');
   const [projectId, setProjectId] = useState(null); // the meeting's project, picked before the summary (Haim, 2026-12-19)
-  const [isPrivate, setIsPrivate] = useState(false); // "🔒 פגישה חסויה" (Haim, 2026-12-20)
   const [hint, setHint] = useState('');
     const [picked, setPicked] = useState([]); // user ids
   const [guests, setGuests] = useState([]); // { name, phone }
@@ -435,7 +434,6 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
       kind,
       title: title.trim(),
       projectId: kind === 'meeting' ? projectId : null,
-      isPrivate: kind === 'meeting' && isPrivate,
       hint,
       participants,
       defaultAssignee,
@@ -609,14 +607,8 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
                     <span className="text-gray-700">על איזה פרויקט הישיבה? (לא חובה)</span>
                     <ProjectPicker value={projectId} onChange={setProjectId} className="mt-1" />
                   </div>
-                  {/* "🔒 רק למשתתפים" (Haim, 2026-12-20): only the participants (and whoever recorded) see the meeting and its transcript */}
-                  <label className="flex items-start gap-2 text-sm text-right cursor-pointer">
-                    <input type="checkbox" checked={isPrivate} onChange={(e) => setIsPrivate(e.target.checked)} className="mt-1" />
-                    <span>
-                      🔒 <b>פגישה חסויה — רק המשתתפים יראו אותה</b>
-                      <span className="block text-xs text-gray-500">מי שלא סומן כמשתתף לא יראה את הפגישה, הסיכום והתמלול. המשימות שנוצרות ממנה יופיעו כרגיל.</span>
-                    </span>
-                  </label>
+                  {/* every meeting is seen only by its participants and whoever recorded it (Haim, 2026-12-20) */}
+                  <p className="text-xs text-gray-500 text-right">🔒 רק מי שמסומן כמשתתף (ומי שמקליט) יראה את הפגישה, הסיכום והתמלול. המשימות שנוצרות ממנה יופיעו לכולם כרגיל.</p>
                   {recState === 'idle'
                     ? participantsPicker('מי משתתף בישיבה?')
                     : (
@@ -690,14 +682,8 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
                     <ProjectPicker value={projectId} onChange={setProjectId} className="mt-1" />
                     <span className="text-xs text-gray-500">המשימות שייווצרו מהישיבה ישויכו לפרויקט הזה</span>
                   </div>
-                  {/* "🔒 רק למשתתפים" (Haim, 2026-12-20): only the participants (and whoever recorded) see the meeting and its transcript */}
-                  <label className="flex items-start gap-2 text-sm text-right cursor-pointer">
-                    <input type="checkbox" checked={isPrivate} onChange={(e) => setIsPrivate(e.target.checked)} className="mt-1" />
-                    <span>
-                      🔒 <b>פגישה חסויה — רק המשתתפים יראו אותה</b>
-                      <span className="block text-xs text-gray-500">מי שלא סומן כמשתתף לא יראה את הפגישה, הסיכום והתמלול. המשימות שנוצרות ממנה יופיעו כרגיל.</span>
-                    </span>
-                  </label>
+                  {/* every meeting is seen only by its participants and whoever recorded it (Haim, 2026-12-20) */}
+                  <p className="text-xs text-gray-500 text-right">🔒 רק מי שמסומן כמשתתף (ומי שמקליט) יראה את הפגישה, הסיכום והתמלול. המשימות שנוצרות ממנה יופיעו לכולם כרגיל.</p>
                   {participantsPicker(peopleCount ? 'מי השתתף? (סומנו בתחילת ההקלטה — אפשר לתקן; יקבלו את הסיכום בוואטסאפ)' : 'מי השתתף? (יקבלו את הסיכום בוואטסאפ)')}
                 </>
               )}

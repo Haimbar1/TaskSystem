@@ -122,7 +122,6 @@ async function run(job) {
         participants: job.participants,
         started_at: job.startedAt || undefined,
         project_id: job.projectId || undefined,
-        is_private: job.isPrivate || undefined,
       };
       job.serverJob = await api.enqueueRecordingJob(job.enqueueParams);
       job.background = true;
@@ -146,7 +145,6 @@ async function run(job) {
       participants: job.participants,
       started_at: job.startedAt || undefined,
       project_id: job.projectId || undefined,
-      is_private: job.isPrivate || undefined,
     });
     job.result =
       job.kind === 'meeting'

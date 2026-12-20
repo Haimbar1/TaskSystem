@@ -331,6 +331,17 @@ router.patch('/:id', async (req, res) => {
     ]);
     if (Array.isArray(participants)) await replaceParticipants(client, existing.id, participants);
     if (Array.isArray(items)) await replaceItems(client, existing.id, items);
+    // The meeting's project changed: its tasks already made follow it — those that were in the old
+    // project or in none; a task someone moved to another project stays there (Haim, 2026-12-20).
+    if ((projectId || null) !== (existing.project_id || null)) {
+      await client.query(
+        `UPDATE tasks SET project_id = $1
+          WHERE tenant_id = $2
+            AND id IN (SELECT task_id FROM meeting_action_items WHERE meeting_id = $3 AND task_id IS NOT NULL)
+            AND (project_id IS NULL OR project_id IS NOT DISTINCT FROM $4::uuid)`,
+        [projectId || null, req.tenantId, existing.id, existing.project_id || null]
+      );
+    }
     await client.query('COMMIT');
     res.json(await getMeeting(req.tenantId, existing.id));
   } catch (err) {

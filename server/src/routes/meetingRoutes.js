@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { pool } from '../db.js';
 import { requireActor, actorFor } from '../services/auditLog.js';
 import { syncPortalMembers } from '../portalProvision.js';
-import { getEmbedToken } from '../embed.js';
+import { getEmbedToken, isEmbedUser } from '../embed.js';
 import { resolveCreatorId, createTaskRecord } from '../services/taskCreate.js';
 import { transcribe, formatTranscriptPart, nameSpeakers, makeInfographic, makeRecap, MissingKeyError } from '../services/aiClient.js';
 import { createHash } from 'node:crypto';
@@ -19,6 +19,23 @@ import { markVoicesToLearn, voicesToLearn, getVoiceClip, learnVoice } from '../s
 
 const router = Router();
 const isUuid = (s) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(s));
+
+// No meetings inside Monday (Haim, 2026-12-20): there the person is whoever was picked in "מי את/ה?",
+// with no sign-in, so anyone could pick a participant's name and read the transcript. Meetings are seen
+// only on the site, after signing in. A voice note that becomes tasks still works there (it records,
+// transcribes and analyzes as kind 'tasks', and creates tasks without a meeting).
+const NOT_IN_MONDAY = 'את הפגישות רואים רק באתר מערכת המשימות, אחרי התחברות — לא מתוך Monday';
+router.use((req, res, next) => {
+  if (!isEmbedUser(req.user)) return next();
+  const p = req.path;
+  if (req.method === 'PUT' && p.startsWith('/audio/')) return next();
+  if (req.method === 'POST' && p === '/transcribe') return next();
+  if (req.method === 'POST' && p === '/analyze' && req.body?.kind === 'tasks') return next();
+  if (req.method === 'POST' && p === '/create-tasks' && !req.body?.meeting_id) return next();
+  // the lists answer empty, so screens that read them (the meeting filter, the recordings watcher) carry on
+  if (req.method === 'GET' && (p === '/' || p === '/jobs')) return res.json([]);
+  res.status(403).json({ error: NOT_IN_MONDAY, code: 'meetings-not-in-monday' });
+});
 router.use((req, res, next) => (req.method === 'GET' ? next() : requireActor(req, res, next)));
 
 // Every meeting (Haim, 2026-12-20) — its summary, transcript, recap and every action on it — is only for

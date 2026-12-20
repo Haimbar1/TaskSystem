@@ -30,6 +30,18 @@ import { api } from './api.js';
 
 const API_URL = import.meta.env.VITE_API_URL || '';
 
+function MeetingsNotInMonday() {
+  return (
+    <div className="max-w-xl mx-auto mt-10 bg-white border rounded-xl p-6 text-center space-y-2">
+      <div className="text-3xl">🔒</div>
+      <div className="font-semibold text-gray-800">את הפגישות רואים רק באתר מערכת המשימות, אחרי התחברות</div>
+      <div className="text-sm text-gray-600">
+        בתוך Monday לא מוצגות פגישות, סיכומים ותמלולים. המשימות שנוצרו מפגישות מופיעות כאן כרגיל.
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -75,8 +87,9 @@ export default function App() {
             <Route path="/kanban/status" element={<KanbanStatusView />} />
             <Route path="/kanban/assignee" element={<KanbanAssigneeView />} />
             <Route path="/kanban/project" element={<Navigate to="/meetings" replace />} />
-            <Route path="/meetings" element={<MeetingsView />} />
-            <Route path="/meetings/:id" element={<MeetingDetailView />} />
+            {/* no meetings inside Monday — only on the site, after signing in (Haim, 2026-12-20) */}
+            <Route path="/meetings" element={user.is_embed ? <MeetingsNotInMonday /> : <MeetingsView />} />
+            <Route path="/meetings/:id" element={user.is_embed ? <MeetingsNotInMonday /> : <MeetingDetailView />} />
             <Route path="/projects" element={<ProjectsView />} />
             <Route
               path="/users"

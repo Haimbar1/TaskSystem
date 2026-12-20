@@ -71,9 +71,12 @@ export default function Nav() {
             <NavLink to="/kanban/assignee" className={(s) => `hidden sm:block ${linkClass(s)}`}>
               קנבן לפי אחראי
             </NavLink>
-            <NavLink to="/meetings" className={linkClass}>
-              פגישות
-            </NavLink>
+            {/* no meetings inside Monday — only on the site, after signing in (Haim, 2026-12-20) */}
+            {!user?.is_embed && (
+              <NavLink to="/meetings" className={linkClass}>
+                פגישות
+              </NavLink>
+            )}
             {/* The business's projects from its monday board (Haim, 2026-12-17) — for everyone once a
                 board is set; before that only the admins, who set it there. */}
             {(user?.hasProjectsBoard || canManageUsers) && (

@@ -5,7 +5,9 @@ import { api } from '../api.js';
 // thing"): what it was about, who took part, the main points and the decisions — with how far its
 // tasks got. Made by AI the first time the meeting is opened (server: POST /api/meetings/:id/recap) and
 // kept; "🔄 תקציר חדש" makes it again, and it says so when the summary changed since.
-export default function MeetingRecap({ meeting, taskCount, onOpenTasks }) {
+// users + onAddParticipant(user): "+ הוספת משתתף" next to the participants — a meeting is seen only by its
+// participants and whoever recorded it, so adding someone here lets them see it (Haim, 2026-12-20).
+export default function MeetingRecap({ meeting, taskCount, onOpenTasks, users = [], onAddParticipant }) {
   const [recap, setRecap] = useState(meeting.recap || null);
   const [state, setState] = useState(''); // '' | 'making' | error text
   const [stale, setStale] = useState(false);
@@ -36,6 +38,7 @@ export default function MeetingRecap({ meeting, taskCount, onOpenTasks }) {
 
   if (!hasSource && !recap) return null;
   const people = (meeting.participants || []).map((p) => p.name).filter(Boolean);
+  const addable = onAddParticipant ? users.filter((u) => !(meeting.participants || []).some((p) => p.user_id === u.id)) : [];
 
   return (
     <div className="rounded-xl border border-violet-200 bg-gradient-to-l from-violet-50 via-white to-white p-4 shadow-sm">
@@ -56,6 +59,33 @@ export default function MeetingRecap({ meeting, taskCount, onOpenTasks }) {
         </div>
       </div>
 
+      {(people.length > 0 || addable.length > 0) && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-sm">
+          <span className="text-gray-500">👥 השתתפו:</span>
+          {people.map((n, i) => (
+            <span key={i} className="px-2 py-0.5 rounded-full bg-teal-100 text-teal-900 text-xs font-medium">{n}</span>
+          ))}
+          {addable.length > 0 && (
+            <select
+              value=""
+              onChange={(e) => {
+                const u = addable.find((x) => x.id === e.target.value);
+                if (u) onAddParticipant(u);
+              }}
+              title="רק המשתתפים (ומי שהקליט) רואים את הפגישה — מי שתוסיפו כאן יוכל לראות אותה"
+              className="px-2 py-0.5 rounded-full border border-dashed border-teal-500 bg-white text-teal-800 text-xs font-medium cursor-pointer"
+            >
+              <option value="">+ הוספת משתתף</option>
+              {addable.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      )}
+
       {state === 'making' && !recap && <div className="mt-2 text-sm text-gray-600 animate-pulse">✨ מכין תקציר של הישיבה…</div>}
       {state && state !== 'making' && (
         <div className="mt-2 text-sm text-red-700">
@@ -68,14 +98,6 @@ export default function MeetingRecap({ meeting, taskCount, onOpenTasks }) {
         <div className={`mt-2 space-y-3 ${state === 'making' ? 'opacity-50' : ''}`}>
           {recap.topic && <div className="text-lg font-semibold text-gray-900 leading-snug">{recap.topic}</div>}
 
-          {people.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 text-sm">
-              <span className="text-gray-500">👥 השתתפו:</span>
-              {people.map((n, i) => (
-                <span key={i} className="px-2 py-0.5 rounded-full bg-teal-100 text-teal-900 text-xs font-medium">{n}</span>
-              ))}
-            </div>
-          )}
 
           <div className="grid gap-3 sm:grid-cols-2">
             {recap.points?.length > 0 && (

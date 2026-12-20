@@ -208,7 +208,7 @@ export default function MeetingDetailView() {
         {error && <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded p-2">{error}</div>}
         {msg && <div className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded p-2">{msg}</div>}
 
-        <MeetingRecap key={m.id} meeting={m} taskCount={taskCount} onOpenTasks={() => setTab('tasks')} />
+        <MeetingRecap key={m.id} meeting={m} taskCount={taskCount} onOpenTasks={() => setTab('tasks')} users={users} onAddParticipant={togglePerson} />
 
         <div className="flex gap-1 border-b" role="tablist">
           {[
@@ -304,7 +304,7 @@ export default function MeetingDetailView() {
         />
 
         <div className="text-sm">
-          <div className="text-gray-700 mb-1">משתתפים</div>
+          <div className="text-gray-700 mb-1">משתתפים <span className="text-xs text-gray-500">(רק המשתתפים ומי שהקליט רואים את הפגישה — סמנו מישהו כדי שיוכל לראות אותה)</span></div>
           <div className="border rounded p-2 grid grid-cols-2 sm:grid-cols-3 gap-1">
             {users.map((u) => (
               <label key={u.id} className="flex items-center gap-1.5">

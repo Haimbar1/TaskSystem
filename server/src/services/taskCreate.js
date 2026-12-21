@@ -3,6 +3,7 @@ import { EMBED_USER_EMAIL, isEmbedUser } from '../embed.js';
 import { getStatuses } from './taskStatuses.js';
 import { actorFor, recordAction, userNames } from './auditLog.js';
 import { logActivity } from './notifications.js';
+import { wakeClaudeIfAssigned } from './claudeWake.js';
 import { ensureProjectSchema } from './taskProjects.js';
 
 // Who is recorded as the creator: the logged-in user, or — inside an embed (shared service user) —
@@ -53,5 +54,6 @@ export async function createTaskRecord(req, creatorId, { title, description, pri
     details: assignee_ids.length ? `אחראים: ${await userNames(assignee_ids)}` : null,
   });
   await logActivity({ task, userId: creatorId, field: 'created', oldValue: null, newValue: null, eventType: 'assigned' });
+  await wakeClaudeIfAssigned(req, task, assignee_ids);
   return task;
 }

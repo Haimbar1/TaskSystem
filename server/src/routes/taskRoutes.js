@@ -3,6 +3,7 @@ import { pool } from '../db.js';
 import { logActivity, previewPendingUpdate, sendPendingUpdate } from '../services/notifications.js';
 import { EMBED_USER_EMAIL, isEmbedUser } from '../embed.js';
 import { resolveCreatorId, createTaskRecord } from '../services/taskCreate.js';
+import { wakeClaudeIfAssigned } from '../services/claudeWake.js';
 import { takePendingTask } from './openTaskRoutes.js';
 import { getStatuses, finalKeys } from '../services/taskStatuses.js';
 import { actorFor, requireActor, recordAction, describeFieldChange, userNames } from '../services/auditLog.js';
@@ -572,6 +573,7 @@ router.patch('/:id', async (req, res) => {
           newValue: assignee_ids.join(','),
           eventType: 'assigned',
         });
+        await wakeClaudeIfAssigned(req, updated || existing, assignee_ids.filter((uid) => !previousAssigneeIds.includes(uid)));
       }
     }
 

@@ -21,6 +21,8 @@ const ACTION = {
   user_added: 'משתמש נוסף',
   user_updated: 'משתמש עודכן',
   user_deleted: 'משתמש נמחק',
+  agent_key_created: 'נוצר מפתח ל-Claude',
+  agent_key_revoked: 'המפתח של Claude בוטל',
 };
 
 function formatTime(value) {

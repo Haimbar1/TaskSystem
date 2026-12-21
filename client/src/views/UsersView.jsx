@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import UserEditModal from '../components/UserEditModal.jsx';
 import CloseSettingsButton from '../components/CloseSettingsButton.jsx';
+import AgentCard from '../components/AgentCard.jsx';
 
 const ROLE_LABELS = { admin: 'מנהל', member: 'חבר' };
 
@@ -160,6 +161,8 @@ export default function UsersView({ embedded = false }) {
         </tbody>
       </table>
       </div>
+
+      <AgentCard onChanged={load} />
 
       {editingUser && (
         <UserEditModal

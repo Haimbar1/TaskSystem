@@ -20,6 +20,7 @@ import taskProjectRoutes from './routes/taskProjectRoutes.js';
 import { requireAuth } from './middleware/requireAuth.js';
 import { requireTenant } from './middleware/tenant.js';
 import { dropStaleEmbedSession } from './embed.js';
+import { apiTokenAuth } from './middleware/apiToken.js';
 
 export const app = express();
 
@@ -58,6 +59,8 @@ app.use(
 app.use(passport.initialize());
 app.use(passport.session());
 app.use(dropStaleEmbedSession);
+// Claude's key (Authorization: Bearer tsk_…) acts as the Claude user on a few routes (middleware/apiToken.js)
+app.use(apiTokenAuth);
 
 app.use('/api/auth', authRoutes);
 // Super-admin only (each route checks req.user itself — no tenant to scope

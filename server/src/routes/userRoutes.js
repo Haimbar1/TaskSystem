@@ -5,6 +5,7 @@ import { recordAction } from '../services/auditLog.js';
 import { syncPortalMembers } from '../portalProvision.js';
 import { isValidWhatsAppNumber } from '../services/whatsapp.js';
 import { listVoices, saveVoice, deleteVoice, getVoiceAudio } from '../services/voiceSamples.js';
+import { agentStatus, connectAgent, revokeAgent } from '../services/apiTokens.js';
 
 const router = Router();
 
@@ -30,6 +31,26 @@ router.get('/', async (req, res) => {
     [req.tenantId, EMBED_USER_EMAIL]
   );
   res.json(rows);
+});
+
+// 🤖 Claude as a user of the business (services/apiTokens.js): an admin connects it and gets its key
+// once (to paste into Claude's secure form), makes a new one (the old stops working) or disconnects it.
+const mayManageAgent = (req) => !req.viaApiToken && (req.user.is_super_admin || req.user.role === 'admin' || isEmbedUser(req.user));
+router.get('/agent', async (req, res) => {
+  if (!mayManageAgent(req)) return res.status(403).json({ error: 'Not allowed' });
+  res.json(await agentStatus(req.tenantId));
+});
+router.post('/agent', async (req, res) => {
+  if (!mayManageAgent(req)) return res.status(403).json({ error: 'Not allowed' });
+  const { user, token } = await connectAgent(req.tenantId, isEmbedUser(req.user) ? null : req.user.id);
+  await recordAction(req, { action: 'agent_key_created', details: user.name });
+  res.json({ user, token });
+});
+router.delete('/agent/key', async (req, res) => {
+  if (!mayManageAgent(req)) return res.status(403).json({ error: 'Not allowed' });
+  const n = await revokeAgent(req.tenantId);
+  if (n) await recordAction(req, { action: 'agent_key_revoked', details: 'Claude' });
+  res.json({ revoked: n });
 });
 
 // Voice samples for recognizing speakers in meetings (services/voiceSamples.js). A person records their own;

@@ -178,6 +178,10 @@ export const api = {
   makeMeetingInfographic: (id) => request(`/api/meetings/${id}/infographic`, { method: 'POST' }),
   sendMeetingSummary: (id, body = {}) => request(`/api/meetings/${id}/send-summary`, { method: 'POST', body: JSON.stringify(body) }),
   getUsers: () => request('/api/users'),
+  // 🤖 Claude as a user (components/AgentCard.jsx)
+  getAgent: () => request('/api/users/agent'),
+  connectAgent: () => request('/api/users/agent', { method: 'POST' }),
+  revokeAgent: () => request('/api/users/agent/key', { method: 'DELETE' }),
   getVoices: () => request('/api/users/voices'),
   saveVoice: (id, audio, mime) => request(`/api/users/${id}/voice`, { method: 'PUT', body: JSON.stringify({ audio, mime }) }),
   deleteVoice: (id) => request(`/api/users/${id}/voice`, { method: 'DELETE' }),

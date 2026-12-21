@@ -237,6 +237,7 @@ export default function MeetingDetailView() {
             items={m.items}
             users={users}
             onCount={(done, total) => setTaskCount({ done, total })}
+            onTasks={(list) => setTaskById(Object.fromEntries(list.map((t) => [t.id, t])))}
             onGoToItems={() => {
               setTab('details');
               setTimeout(() => document.getElementById('meeting-items')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
@@ -360,10 +361,12 @@ export default function MeetingDetailView() {
               onChange={(items) => set({ items })}
               disabled={busy}
               tasks={taskById}
+              // always read as it is now: a copy from when the page opened could show (and save over) an older status
               onOpenTask={(taskId) =>
-                taskById[taskId]
-                  ? setOpenTask(taskById[taskId])
-                  : api.getTasks({ id: taskId }).then((rows) => (rows[0] ? setOpenTask(rows[0]) : setError('המשימה לא נמצאה — אולי נמחקה'))).catch((e) => setError(e.message))
+                api
+                  .getTasks({ id: taskId })
+                  .then((rows) => (rows[0] ? setOpenTask(rows[0]) : setError('המשימה לא נמצאה — אולי נמחקה')))
+                  .catch((e) => (taskById[taskId] ? setOpenTask(taskById[taskId]) : setError(e.message)))
               }
             />
           </div>
@@ -434,7 +437,7 @@ export default function MeetingDetailView() {
           <TaskFormModal
             task={openTask}
             onClose={() => setOpenTask(null)}
-            onSaved={() => bumpRefresh()}
+            onSaved={(saved) => { setTaskById((prev) => ({ ...prev, [saved.id]: saved })); bumpRefresh(); }}
             onDeleted={() => { bumpRefresh(); api.getMeeting(id).then(load).catch(() => {}); }}
           />
         )}

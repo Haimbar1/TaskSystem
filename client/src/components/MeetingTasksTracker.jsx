@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { EMPTY_FILTERS } from '../taskFilters.js';
 import { api } from '../api.js';
@@ -12,8 +12,10 @@ import TaskFormModal from './TaskFormModal.jsx';
 // meeting): how far along they are, and a small Kanban of just these tasks by status — drag a card
 // to change its status, double click opens it. Archived ones are counted and shown in their status.
 // `items`: the meeting's points; the ones not yet made into tasks are listed under the board.
-// `onCount(done, total)`: for the tab's label.
-export default function MeetingTasksTracker({ meetingId, meetingTitle, items, users, onGoToItems, onCount }) {
+// `onCount(done, total)`: for the tab's label. `onTasks(list)`: every time the tasks change here (a card
+// moved, a task saved), so the meeting page's copy — the status next to each point, the task a point
+// opens — is never left behind (Haim, 2026-12-21: moved to בביצוע, and back on the meeting it read חדש).
+export default function MeetingTasksTracker({ meetingId, meetingTitle, items, users, onGoToItems, onCount, onTasks }) {
   const { statuses, refreshKey, setFilters } = useAppContext();
   const navigate = useNavigate();
   // the big Kanban, showing only this meeting's tasks ("🗓 סינון לפי פגישה…" box in the search bar)
@@ -28,10 +30,18 @@ export default function MeetingTasksTracker({ meetingId, meetingTitle, items, us
   const [markedId, setMarkedId] = useState(null);
   const [copied, setCopied] = useState(false);
 
+  // when each card was last moved here: a reload asked for before that answers with the old status,
+  // and must not put the card back in its old column
+  const movedAt = useRef({});
   useEffect(() => {
+    const asked = Date.now();
     api
       .getTasks({ meeting: meetingId, archived: 'include', sort: 'due_date', dir: 'asc' })
-      .then(setTasks)
+      .then((fresh) =>
+        setTasks((prev) =>
+          fresh.map((t) => ((movedAt.current[t.id] || 0) >= asked ? prev?.find((x) => x.id === t.id) || t : t))
+        )
+      )
       .catch((e) => setError(e.message));
   }, [meetingId, refreshKey]);
 
@@ -43,12 +53,15 @@ export default function MeetingTasksTracker({ meetingId, meetingTitle, items, us
   const noOne = list.filter((t) => !isFinal(t) && !(t.assignees || []).length).length;
   const pct = list.length ? Math.round((done / list.length) * 100) : 0;
   useEffect(() => {
-    if (tasks) onCount?.(done, list.length);
+    if (!tasks) return;
+    onCount?.(done, list.length);
+    onTasks?.(tasks);
   }, [tasks, done]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function move(taskId, status) {
     const before = list.find((t) => String(t.id) === String(taskId));
     if (!before || before.status === status) return;
+    movedAt.current[before.id] = Date.now();
     setTasks((prev) => prev.map((t) => (t.id === before.id ? { ...t, status } : t)));
     setSavingIds((ids) => [...ids, before.id]);
     try {
@@ -216,7 +229,10 @@ export default function MeetingTasksTracker({ meetingId, meetingTitle, items, us
         <TaskFormModal
           task={editing}
           onClose={() => setEditing(null)}
-          onSaved={(updated) => setTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)))}
+          onSaved={(updated) => {
+            movedAt.current[updated.id] = Date.now();
+            setTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+          }}
           onDeleted={(taskId) => setTasks((prev) => prev.filter((t) => t.id !== taskId))}
         />
       )}

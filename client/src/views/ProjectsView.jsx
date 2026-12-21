@@ -233,8 +233,11 @@ function readiness(items, stations) {
   const done = doneLabel ? stations[doneLabel].order : Math.max(...orders);
   // "מדידות" is the starting point (0%) — stations before it count as 0 too; the percent starts
   // after it (Haim, 2026-12-21). A board with no such station starts at its first station.
-  const measureLabel = Object.keys(stations).find((l) => /מדיד/.test(l) && stations[l].order != null && stations[l].order < done);
-  const first = measureLabel ? stations[measureLabel].order : Math.min(...orders);
+  // (the last of them when there are several, e.g. "לפני מדידה" and "מדידות")
+  const measureOrders = Object.keys(stations)
+    .filter((l) => /מדיד/.test(l) && stations[l].order != null && stations[l].order < done)
+    .map((l) => stations[l].order);
+  const first = measureOrders.length ? Math.max(...measureOrders) : Math.min(...orders);
   const span = Math.max(1, done - first);
   const scores = [];
   for (const it of items) {

@@ -328,7 +328,7 @@ export default function ProjectsView() {
   const [q, setQ] = useState('');
   const [showEmpty, setShowEmpty] = useState(false);
   const [open, setOpen] = useState(() => new Set());
-  const [kanban, setKanban] = useState(() => new Set()); // projects shown as a kanban
+  const [asList, setAsList] = useState(() => new Set()); // projects shown as a list (the kanban is the default)
   const [stationError, setStationError] = useState('');
 
   const loadSettings = () => api.getProjectsSettings().then(setSettings).catch((e) => setError(e.message));
@@ -513,21 +513,21 @@ export default function ProjectsView() {
                     </button>
                     {isOpen && (
                       <div className="border-t border-teal-100 bg-white px-3 pb-2">
-                        <div className="flex items-center gap-1 pt-2">
-                          {[['list', 'רשימה'], ['kanban', 'קנבן']].map(([key, label]) => {
-                            const active = (key === 'kanban') === kanban.has(p.id);
+                        <div className="mt-2 inline-flex overflow-hidden rounded-lg border-2 border-teal-700">
+                          {[['kanban', 'קנבן'], ['list', 'רשימה']].map(([key, label]) => {
+                            const active = (key === 'list') === asList.has(p.id);
                             return (
                               <button
                                 key={key}
                                 type="button"
                                 onClick={() =>
-                                  setKanban((prev) => {
+                                  setAsList((prev) => {
                                     const next = new Set(prev);
-                                    key === 'kanban' ? next.add(p.id) : next.delete(p.id);
+                                    key === 'list' ? next.add(p.id) : next.delete(p.id);
                                     return next;
                                   })
                                 }
-                                className={`rounded-lg px-3 py-1 text-xs ${active ? 'bg-teal-700 text-white' : 'text-gray-600 hover:bg-gray-100'}`}
+                                className={`px-5 py-1.5 text-sm font-semibold ${active ? 'bg-teal-700 text-white' : 'bg-white text-teal-800 hover:bg-teal-50'}`}
                               >
                                 {label}
                               </button>
@@ -535,7 +535,7 @@ export default function ProjectsView() {
                           })}
                         </div>
                         {stationError && <div className="mt-1 text-xs text-red-600">שינוי התחנה לא נשמר — {stationError}</div>}
-                        {kanban.has(p.id) ? (
+                        {!asList.has(p.id) ? (
                           <StationKanban items={items} stations={stations} canEdit={data.canEditStation} onChange={changeStation} />
                         ) : (
                         <div className="overflow-x-auto">

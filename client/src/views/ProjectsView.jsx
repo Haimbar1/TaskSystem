@@ -127,7 +127,7 @@ function NoteCell({ item, canEdit, onSaved }) {
 }
 
 // How ready a project is, 0–1 (Haim, 2026-12-17: the projects are listed least ready first): each
-// item's station along monday's station order up to "תם ונשלם" (0 = the first station, 1 = done;
+// item's station along monday's station order up to "תם ונשלם" (0 = "מדידות" (else the first station), 1 = done;
 // "פרויקט סגור" counts as done), averaged over the items. Items on hold or cancelled (stations after
 // "תם ונשלם") are left out; an item without a station counts as 0. null = nothing to count.
 function readiness(items, stations) {
@@ -135,13 +135,16 @@ function readiness(items, stations) {
   if (!orders.length) return null;
   const doneLabel = Object.keys(stations).find((l) => /תם ונשלם/.test(l));
   const done = doneLabel ? stations[doneLabel].order : Math.max(...orders);
-  const first = Math.min(...orders);
+  // "מדידות" is the starting point (0%) — stations before it count as 0 too; the percent starts
+  // after it (Haim, 2026-12-21). A board with no such station starts at its first station.
+  const measureLabel = Object.keys(stations).find((l) => /מדיד/.test(l) && stations[l].order != null && stations[l].order < done);
+  const first = measureLabel ? stations[measureLabel].order : Math.min(...orders);
   const span = Math.max(1, done - first);
   const scores = [];
   for (const it of items) {
     const o = stations[it.station]?.order;
     if (o == null) scores.push(0);
-    else if (o <= done) scores.push((o - first) / span);
+    else if (o <= done) scores.push(Math.max(0, o - first) / span);
     else if (/סגור/.test(it.station)) scores.push(1);
   }
   return scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : null;

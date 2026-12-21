@@ -193,19 +193,19 @@ function StationKanban({ items, stations, canEdit, onChange }) {
               const it = items.find((x) => x.id === e.dataTransfer.getData('text/plain'));
               if (it && it.station !== label) onChange(it, label);
             }}
-            className={`flex w-48 shrink-0 flex-col rounded-lg bg-gray-50 ${over === label ? 'ring-2 ring-teal-500' : ''}`}
+            className={`flex w-max shrink-0 flex-col rounded-lg bg-gray-50 ${list.length ? 'max-w-[10rem]' : ''} ${over === label ? 'ring-2 ring-teal-500' : ''}`}
           >
-            <div className="flex items-center justify-between rounded-t-lg px-2 py-1.5 text-xs font-semibold" style={{ backgroundColor: color, color: textOn(color) }}>
-              <span className="truncate">{label}</span>
+            <div className="flex items-center justify-between gap-2 whitespace-nowrap rounded-t-lg px-2 py-1.5 text-xs font-semibold" style={{ backgroundColor: color, color: textOn(color) }}>
+              <span>{label}</span>
               <span>{list.length}</span>
             </div>
-            <div className="flex min-h-[3rem] flex-col gap-1.5 p-1.5">
+            <div className="flex min-h-[3rem] flex-col gap-1.5 p-1">
               {list.map((it) => (
                 <div
                   key={it.id}
                   draggable={canEdit}
                   onDragStart={(e) => e.dataTransfer.setData('text/plain', it.id)}
-                  className={`rounded-md border border-gray-200 bg-white px-2 py-1.5 text-xs shadow-sm ${canEdit ? 'cursor-grab active:cursor-grabbing' : ''}`}
+                  className={`rounded-md border border-gray-200 bg-white px-1.5 py-1 text-xs leading-4 shadow-sm ${canEdit ? 'cursor-grab active:cursor-grabbing' : ''}`}
                 >
                   <div className="text-gray-800">
                     {it.number && <b className="ml-1 font-semibold">{it.number}</b>}

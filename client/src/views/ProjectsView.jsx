@@ -302,8 +302,14 @@ export default function ProjectsView() {
       >
         {scope === 'all' ? 'רק בעבודה' : 'כולל סגורים'}
       </button>
-      <button onClick={() => load(true)} disabled={loading} title="רענון ממאנדיי" className="rounded-lg px-2 py-1.5 text-sm hover:bg-gray-100 disabled:opacity-50">
-        🔄
+      <button
+        onClick={() => load(true)}
+        disabled={loading}
+        title="קורא מחדש את הלוח ממאנדיי עכשיו"
+        className="flex items-center gap-1.5 rounded-lg border border-teal-600 px-3 py-1.5 text-sm text-teal-700 hover:bg-teal-50 disabled:opacity-60"
+      >
+        <span className={loading ? 'inline-block animate-spin' : 'inline-block'}>⟳</span>
+        {loading ? 'מרענן...' : 'רענון'}
       </button>
       {settings.can_edit && (
         <button onClick={() => setEditing((v) => !v)} title="איזה לוח במאנדיי" className="rounded-lg px-2 py-1.5 text-sm hover:bg-gray-100">

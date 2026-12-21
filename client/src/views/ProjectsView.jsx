@@ -169,9 +169,10 @@ function StationCell({ item, stations, canEdit, onChange }) {
 
 // A project's items as a kanban by station: a column per station in monday's order; drag a card to
 // another column to change its station in monday (Haim, 2026-12-21).
-function StationKanban({ items, stations, canEdit, onChange }) {
+function StationKanban({ items, stations, canEdit, onChange, hideEmpty }) {
   const [over, setOver] = useState(null);
-  const cols = stationOrder(stations);
+  // "הסתר תחנות ריקות" (Haim, 2026-12-21): only the stations with items
+  const cols = stationOrder(stations).filter((l) => !hideEmpty || items.some((it) => it.station === l));
   if (items.some((it) => it.station === NO_STATION)) cols.unshift(NO_STATION);
   return (
     <div className="flex gap-2 overflow-x-auto py-2">
@@ -330,6 +331,7 @@ export default function ProjectsView() {
   const [open, setOpen] = useState(() => new Set());
   const [asList, setAsList] = useState(() => new Set()); // projects shown as a list (the kanban is the default)
   const [stationError, setStationError] = useState('');
+  const [hideEmpty, setHideEmpty] = useState(false); // kanban: hide the stations with no items
 
   const loadSettings = () => api.getProjectsSettings().then(setSettings).catch((e) => setError(e.message));
   useEffect(() => {
@@ -534,9 +536,18 @@ export default function ProjectsView() {
                             );
                           })}
                         </div>
+                        {!asList.has(p.id) && (
+                          <button
+                            type="button"
+                            onClick={() => setHideEmpty((v) => !v)}
+                            className={`mr-2 rounded-lg border px-3 py-1.5 text-sm ${hideEmpty ? 'border-gray-700 bg-gray-700 text-white' : 'border-gray-300 text-gray-700 hover:bg-gray-100'}`}
+                          >
+                            {hideEmpty ? 'הצג תחנות ריקות' : 'הסתר תחנות ריקות'}
+                          </button>
+                        )}
                         {stationError && <div className="mt-1 text-xs text-red-600">שינוי התחנה לא נשמר — {stationError}</div>}
                         {!asList.has(p.id) ? (
-                          <StationKanban items={items} stations={stations} canEdit={data.canEditStation} onChange={changeStation} />
+                          <StationKanban items={items} stations={stations} canEdit={data.canEditStation} onChange={changeStation} hideEmpty={hideEmpty} />
                         ) : (
                         <div className="overflow-x-auto">
                           <table className="text-sm">

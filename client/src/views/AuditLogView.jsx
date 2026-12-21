@@ -15,6 +15,7 @@ const ACTION = {
   statuses_changed: 'סטטוסים עודכנו',
   settings_changed: 'הגדרות עודכנו',
   project_note: 'הערה בפרויקט (מאנדיי)',
+  project_station: 'שינוי תחנה בפרויקט (מאנדיי)',
   project_created: 'פרויקט נוסף',
   project_updated: 'פרויקט עודכן',
   project_deleted: 'פרויקט נמחק',

@@ -316,6 +316,15 @@ async function boardLayout(token, boardId) {
     statusColId: statusCol?.id || null,
     statusColors,
     stationColId: stationCol?.id || null,
+    // where a station change is written: the "תחנה" column itself when it is a status column (on the
+    // subitems' board), else the status column it mirrors (on the main board, the item's row there)
+    stationWrite:
+      stationCol?.type === 'status'
+        ? { boardId: String(subBoardId), colId: stationCol.id, onSub: true }
+        : (() => {
+            const l = linkedColumns(stationCol)[0];
+            return l ? { boardId: String(l.board_id), colId: String(l.column_ids[0]), onSub: false } : null;
+          })(),
     stations,
     linkColId: linkCol?.id || null,
     mainBoardId,
@@ -484,6 +493,7 @@ export async function listProjects(tenantId, { scope = 'active', fresh = false }
     detailColors: details.colors,
     // notes can be written here when the main board has a text / long text "הערות" column
     canEditNotes: ['long_text', 'text'].includes(details.fields.find((f) => f.key === 'notes')?.type),
+    canEditStation: !!layout.stationWrite,
     projects,
   };
   cache.set(String(tenantId), { at: Date.now(), key, data });
@@ -527,4 +537,41 @@ export async function saveItemNote(tenantId, mainItemId, text) {
     for (const it of p.items) if (it.mainId === id) it.details = { ...it.details, ...saved };
   }
   return saved;
+}
+
+// A station change from the screen (Haim, 2026-12-21 — "drag from station to station on the kanban
+// and it updates monday"): written to the column the station comes from (layout.stationWrite) —
+// the subitem's own status column, or the main board's status column its "תחנה" mirrors.
+export async function saveItemStation(tenantId, { subId, mainId, station }) {
+  const sid = String(subId || '');
+  if (!/^\d{5,20}$/.test(sid)) throw new MondayError('פריט לא תקין', 400);
+  const label = String(station || '').trim();
+  const boardId = await getProjectsBoardId(tenantId);
+  if (!boardId) throw new MondayError('עדיין לא הוגדר לוח פרויקטים במאנדיי לעסק הזה', 412);
+  const token = await mondayToken(tenantId);
+  if (!token) throw new MondayError('לא נמצא טוקן של מאנדיי בכספת הפורטל של העסק (MONDAY_API_TOKEN)', 424);
+
+  const { layout } = await cachedLayout(token, boardId, false);
+  if (!layout.stations[label]) throw new MondayError(`אין תחנה בשם "${label}" במאנדיי`, 400);
+  const w = layout.stationWrite;
+  if (!w) throw new MondayError('לא נמצאה במאנדיי עמודת התחנה שאפשר לכתוב אליה', 409);
+  let itemId = sid;
+  if (!w.onSub) {
+    itemId = String(mainId || '');
+    if (!/^\d{5,20}$/.test(itemId)) throw new MondayError('הפריט לא מקושר לשורה בלוח הראשי במאנדיי', 409);
+  }
+  const own = await monday(token, `query ($ids: [ID!]) { items(ids: $ids) { id board { id } } }`, { ids: [itemId] });
+  if (String(own?.items?.[0]?.board?.id || '') !== w.boardId) throw new MondayError('הפריט לא נמצא בלוח של התחנות במאנדיי', 404);
+  await monday(
+    token,
+    `mutation ($b: ID!, $i: ID!, $c: String!, $v: JSON!) { change_column_value(board_id: $b, item_id: $i, column_id: $c, value: $v) { id } }`,
+    { b: w.boardId, i: itemId, c: w.colId, v: JSON.stringify({ label }) }
+  );
+
+  // the cached list shows the new station too
+  const hit = cache.get(String(tenantId));
+  for (const p of hit?.data?.projects || []) {
+    for (const it of p.items) if (it.id === sid || (!w.onSub && it.mainId === itemId)) it.station = label;
+  }
+  return { station: label };
 }

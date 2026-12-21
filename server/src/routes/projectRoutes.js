@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { isEmbedUser } from '../embed.js';
 import { recordAction, requireActor } from '../services/auditLog.js';
-import { listProjects, getProjectsBoardId, setProjectsBoardId, saveItemNote, MondayError } from '../services/mondayProjects.js';
+import { listProjects, getProjectsBoardId, setProjectsBoardId, saveItemNote, saveItemStation, MondayError } from '../services/mondayProjects.js';
 
 // The "פרויקטים" screen: the business's projects from its monday.com board (services/mondayProjects.js).
 const router = Router();
@@ -48,6 +48,20 @@ router.put('/items/:mainId/notes', requireActor, async (req, res) => {
     if (err instanceof MondayError) return res.status(err.status).json({ error: err.message });
     console.error('PUT /api/projects/items/:id/notes failed:', err);
     res.status(500).json({ error: 'שמירת ההערה נכשלה' });
+  }
+});
+
+// The item's station, changed here (kanban drag or the table) and written to monday.
+router.put('/items/:subId/station', requireActor, async (req, res) => {
+  try {
+    const saved = await saveItemStation(req.tenantId, { subId: req.params.subId, mainId: req.body?.main_id, station: req.body?.station });
+    const item = String(req.body?.item_name || '').slice(0, 120);
+    await recordAction(req, { action: 'project_station', details: `${item || `פריט ${req.params.subId}`}: תחנה ← ${saved.station}` }); // never throws
+    res.json(saved);
+  } catch (err) {
+    if (err instanceof MondayError) return res.status(err.status).json({ error: err.message });
+    console.error('PUT /api/projects/items/:id/station failed:', err);
+    res.status(500).json({ error: 'שינוי התחנה נכשל' });
   }
 });
 

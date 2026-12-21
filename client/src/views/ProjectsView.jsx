@@ -126,6 +126,102 @@ function NoteCell({ item, canEdit, onSaved }) {
   );
 }
 
+// The stations in monday's order (for the picker and the kanban's columns).
+const stationOrder = (stations) =>
+  Object.entries(stations)
+    .sort((a, b) => (a[1].order ?? 999) - (b[1].order ?? 999))
+    .map(([label]) => label);
+
+// An item's station: click the tag to pick another — saved to monday (Haim, 2026-12-21).
+function StationCell({ item, stations, canEdit, onChange }) {
+  const [open, setOpen] = useState(false);
+  const color = item.station === NO_STATION ? '' : stations[item.station]?.color;
+  if (!canEdit) return <Pill label={item.station} color={color} />;
+  return (
+    <div className="relative inline-block">
+      <button type="button" onClick={() => setOpen((v) => !v)} title="לחצו לשינוי התחנה — נשמר במאנדיי" className="inline-flex items-center gap-1">
+        <Pill label={item.station} color={color} />
+        <span className="text-[10px] text-gray-400">▾</span>
+      </button>
+      {open && (
+        <>
+          <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
+          <div className="absolute right-0 z-20 mt-1 max-h-72 w-48 overflow-y-auto rounded-lg border border-gray-200 bg-white p-1 shadow-lg">
+            {stationOrder(stations).map((label) => (
+              <button
+                key={label}
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  if (label !== item.station) onChange(item, label);
+                }}
+                className={`flex w-full items-center rounded px-2 py-1 text-right hover:bg-gray-50 ${label === item.station ? 'bg-gray-50' : ''}`}
+              >
+                <Pill label={label} color={stations[label]?.color} />
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// A project's items as a kanban by station: a column per station in monday's order; drag a card to
+// another column to change its station in monday (Haim, 2026-12-21).
+function StationKanban({ items, stations, canEdit, onChange }) {
+  const [over, setOver] = useState(null);
+  const cols = stationOrder(stations);
+  if (items.some((it) => it.station === NO_STATION)) cols.unshift(NO_STATION);
+  return (
+    <div className="flex gap-2 overflow-x-auto py-2">
+      {cols.map((label) => {
+        const list = items.filter((it) => it.station === label);
+        const color = label === NO_STATION ? '#c4c4c4' : stations[label]?.color || '#c4c4c4';
+        return (
+          <div
+            key={label}
+            onDragOver={(e) => {
+              if (!canEdit || label === NO_STATION) return;
+              e.preventDefault();
+              setOver(label);
+            }}
+            onDragLeave={() => setOver((o) => (o === label ? null : o))}
+            onDrop={(e) => {
+              e.preventDefault();
+              setOver(null);
+              const it = items.find((x) => x.id === e.dataTransfer.getData('text/plain'));
+              if (it && it.station !== label) onChange(it, label);
+            }}
+            className={`flex w-48 shrink-0 flex-col rounded-lg bg-gray-50 ${over === label ? 'ring-2 ring-teal-500' : ''}`}
+          >
+            <div className="flex items-center justify-between rounded-t-lg px-2 py-1.5 text-xs font-semibold" style={{ backgroundColor: color, color: textOn(color) }}>
+              <span className="truncate">{label}</span>
+              <span>{list.length}</span>
+            </div>
+            <div className="flex min-h-[3rem] flex-col gap-1.5 p-1.5">
+              {list.map((it) => (
+                <div
+                  key={it.id}
+                  draggable={canEdit}
+                  onDragStart={(e) => e.dataTransfer.setData('text/plain', it.id)}
+                  className={`rounded-md border border-gray-200 bg-white px-2 py-1.5 text-xs shadow-sm ${canEdit ? 'cursor-grab active:cursor-grabbing' : ''}`}
+                >
+                  <div className="text-gray-800">
+                    {it.number && <b className="ml-1 font-semibold">{it.number}</b>}
+                    {it.title ?? it.name}
+                  </div>
+                  {it.details?.notes && <div className="mt-1 line-clamp-3 whitespace-pre-line text-[11px] text-gray-500">{it.details.notes}</div>}
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 // How ready a project is, 0–1 (Haim, 2026-12-17: the projects are listed least ready first): each
 // item's station along monday's station order up to "תם ונשלם" (0 = "מדידות" (else the first station), 1 = done;
 // "פרויקט סגור" counts as done), averaged over the items. Items on hold or cancelled (stations after
@@ -229,6 +325,8 @@ export default function ProjectsView() {
   const [q, setQ] = useState('');
   const [showEmpty, setShowEmpty] = useState(false);
   const [open, setOpen] = useState(() => new Set());
+  const [kanban, setKanban] = useState(() => new Set()); // projects shown as a kanban
+  const [stationError, setStationError] = useState('');
 
   const loadSettings = () => api.getProjectsSettings().then(setSettings).catch((e) => setError(e.message));
   useEffect(() => {
@@ -264,6 +362,24 @@ export default function ProjectsView() {
         items: p.items.map((it) => (it.mainId === mainId ? { ...it, details: { ...it.details, ...saved } } : it)),
       })),
     }));
+
+  // a station picked on the screen: shown at once, saved to monday, put back if monday refused
+  const setStation = (subId, station) =>
+    setData((d) => ({
+      ...d,
+      projects: d.projects.map((p) => ({ ...p, items: p.items.map((it) => (it.id === subId ? { ...it, station } : it)) })),
+    }));
+  async function changeStation(item, station) {
+    const before = item.station;
+    setStationError('');
+    setStation(item.id, station);
+    try {
+      await api.saveProjectStation(item.id, item.mainId, station, item.name);
+    } catch (e) {
+      setStation(item.id, before);
+      setStationError(`${item.name}: ${e.message}`);
+    }
+  }
 
   const projects = data?.projects || [];
   const emptyCount = projects.filter((p) => !p.items.length).length;
@@ -394,6 +510,31 @@ export default function ProjectsView() {
                     </button>
                     {isOpen && (
                       <div className="border-t border-teal-100 bg-white px-3 pb-2">
+                        <div className="flex items-center gap-1 pt-2">
+                          {[['list', 'רשימה'], ['kanban', 'קנבן']].map(([key, label]) => {
+                            const active = (key === 'kanban') === kanban.has(p.id);
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                onClick={() =>
+                                  setKanban((prev) => {
+                                    const next = new Set(prev);
+                                    key === 'kanban' ? next.add(p.id) : next.delete(p.id);
+                                    return next;
+                                  })
+                                }
+                                className={`rounded-lg px-3 py-1 text-xs ${active ? 'bg-teal-700 text-white' : 'text-gray-600 hover:bg-gray-100'}`}
+                              >
+                                {label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {stationError && <div className="mt-1 text-xs text-red-600">שינוי התחנה לא נשמר — {stationError}</div>}
+                        {kanban.has(p.id) ? (
+                          <StationKanban items={items} stations={stations} canEdit={data.canEditStation} onChange={changeStation} />
+                        ) : (
                         <div className="overflow-x-auto">
                           <table className="text-sm">
                             <thead>
@@ -415,7 +556,7 @@ export default function ProjectsView() {
                                       {it.title ?? it.name}
                                     </td>
                                     <td className="py-2 pl-4">
-                                      <Pill label={it.station} color={it.station === NO_STATION ? '' : colorOf(it.station)} />
+                                      <StationCell item={it} stations={stations} canEdit={data.canEditStation} onChange={changeStation} />
                                     </td>
                                     {has('notes') && (
                                       <td className="w-[30rem] min-w-[18rem] py-2 pl-4">
@@ -434,6 +575,7 @@ export default function ProjectsView() {
                             </tbody>
                           </table>
                         </div>
+                        )}
                         <a href={p.url} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs text-teal-700 hover:underline">
                           פתח במאנדיי ↗
                         </a>

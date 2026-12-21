@@ -229,6 +229,8 @@ export const api = {
   getProjectsSettings: () => request('/api/projects/settings'),
   saveProjectNote: (mainId, notes, itemName) =>
     request(`/api/projects/items/${mainId}/notes`, { method: 'PUT', body: JSON.stringify({ notes, item_name: itemName }) }),
+  saveProjectStation: (subId, mainId, station, itemName) =>
+    request(`/api/projects/items/${subId}/station`, { method: 'PUT', body: JSON.stringify({ station, main_id: mainId, item_name: itemName }) }),
   saveProjectsSettings: (data) => request('/api/projects/settings', { method: 'PUT', body: JSON.stringify(data) }),
   getSwitcherModules: () => request('/api/auth/switcher/modules'),
   getSwitcherToken: (moduleKey) =>

@@ -160,6 +160,7 @@ export const api = {
   // Voice input for a text field: a short recording in, the text out (server/src/routes/dictationRoutes.js)
   dictate: (blob, { checklist = false } = {}) =>
     request(`/api/dictation${checklist ? '?checklist=1' : ''}`, { method: 'POST', headers: { 'Content-Type': blob.type || 'audio/webm' }, body: blob }),
+  structureDictation: (text) => request('/api/dictation/checklist', { method: 'POST', body: JSON.stringify({ text }) }),
   enqueueRecordingJob: (data) =>
     request('/api/meetings/jobs', { method: 'POST', body: JSON.stringify({ created_by: getActingUserId() || undefined, ...data }) }),
   runRecordingJob: (id) => request(`/api/meetings/jobs/${id}/run`, { method: 'POST', body: JSON.stringify({ created_by: getActingUserId() || undefined }) }),

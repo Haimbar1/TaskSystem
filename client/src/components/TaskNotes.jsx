@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
-import VoiceInput, { appendSpoken } from './VoiceInput.jsx';
+import VoiceInput from './VoiceInput.jsx';
 
 // "הערות ביצוע" in the task form (server/src/services/taskNotes.js): each note shows who wrote it
 // and when — the server signs it, nobody types that in.
@@ -18,6 +18,7 @@ function formatTime(value) {
 // No "add note" button (Haim, 2026-12-05): what is typed here is saved as a note together with the
 // task, by "שמור" / "צור משימה" (TaskFormModal). `draft` / `setDraft` live in the form.
 export default function TaskNotes({ taskId, draft, setDraft }) {
+  const draftRef = useRef(null);
   const [notes, setNotes] = useState(null);
   const [error, setError] = useState('');
 
@@ -36,7 +37,7 @@ export default function TaskNotes({ taskId, draft, setDraft }) {
     <div>
       <div className="flex items-center gap-2 mb-1">
         <label className="block text-sm">הערות ביצוע</label>
-        <VoiceInput onText={(t) => setDraft((d) => appendSpoken(d, t))} />
+        <VoiceInput value={draft} onChange={setDraft} field={draftRef} />
       </div>
       {notes?.length > 0 && (
         <div className="border rounded p-2 mb-2 max-h-56 overflow-y-auto space-y-2 bg-gray-50">
@@ -52,6 +53,7 @@ export default function TaskNotes({ taskId, draft, setDraft }) {
         </div>
       )}
       <textarea
+        ref={draftRef}
         className="w-full border rounded p-2 text-sm resize-y"
         rows={4}
         value={draft}

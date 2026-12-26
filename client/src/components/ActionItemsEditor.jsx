@@ -6,7 +6,7 @@
 import AssigneePicker from './AssigneePicker.jsx';
 import { STATUS_COLOR_OPTIONS } from '../constants.js';
 import { useAppContext } from '../context/AppContext.jsx';
-import VoiceInput, { appendSpoken } from './VoiceInput.jsx';
+import VoiceInput from './VoiceInput.jsx';
 
 export default function ActionItemsEditor({ items, users, onChange, disabled = false, tasks = null, onOpenTask = null }) {
   const { statuses } = useAppContext();
@@ -37,7 +37,7 @@ export default function ActionItemsEditor({ items, users, onChange, disabled = f
                 className="flex-1 border rounded px-2 py-1 text-sm"
                 placeholder="מה צריך לעשות"
               />
-              {!locked && <VoiceInput onText={(t) => set(i, { title: appendSpoken(it.title, t) })} />}
+              {!locked && <VoiceInput value={it.title} onChange={(title) => set(i, { title })} />}
               {it.task_id ? (
                 onOpenTask ? (
                   (() => {

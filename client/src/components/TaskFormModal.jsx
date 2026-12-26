@@ -5,7 +5,7 @@ import { PRIORITY_LABELS, STATUS_COLOR_OPTIONS } from '../constants.js';
 import { toDateInputValue } from '../utils.js';
 import { getActingUserId, setActingUserId } from '../actingUser.js';
 import TaskNotes from './TaskNotes.jsx';
-import VoiceInput, { appendSpoken } from './VoiceInput.jsx';
+import VoiceInput from './VoiceInput.jsx';
 import TaskAttachments, { uploadAttachment } from './TaskAttachments.jsx';
 import AssigneePicker from './AssigneePicker.jsx';
 import ProjectPicker from './ProjectPicker.jsx';
@@ -334,7 +334,7 @@ export default function TaskFormModal({ task, onClose, onSaved, onCreated, onDel
             // a new one still starts in its title, since that's typed first.
             autoFocus={!isEdit || !window.matchMedia?.('(hover: none)').matches}
           />
-          <VoiceInput onText={(t) => setTitle((v) => appendSpoken(v, t))} />
+          <VoiceInput value={title} onChange={setTitle} />
           </div>
         </div>
 
@@ -344,10 +344,10 @@ export default function TaskFormModal({ task, onClose, onSaved, onCreated, onDel
               <label className="block text-sm">תיאור</label>
               <VoiceInput
                 checklist
-                onText={(t) => {
-                  setDescription((d) => appendSpoken(d, t));
-                  editText();
-                }}
+                value={description}
+                onChange={setDescription}
+                onStart={() => setEditingText(true)}
+                field={textRef}
               />
             </div>
             {showText && (

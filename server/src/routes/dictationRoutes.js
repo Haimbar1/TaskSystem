@@ -7,6 +7,14 @@ import { transcribe, structureAsChecklist, MissingKeyError } from '../services/a
 // several minutes of speech), the answer is the text to put into the field. Nothing is stored.
 const router = Router();
 
+// Words dictated live in the browser (client/src/lib/liveSpeech.js) into a task description: separate things
+// said become lines with tick boxes; anything else comes back as it is.
+router.post('/checklist', requireActor, async (req, res) => {
+  const text = String(req.body?.text || '').trim().slice(0, 8000);
+  if (!text) return res.status(400).json({ error: 'אין טקסט' });
+  res.json({ text: await structureAsChecklist(req.tenantId, text) });
+});
+
 router.post('/', requireActor, express.raw({ type: () => true, limit: '4mb' }), async (req, res) => {
   if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'לא התקבלה הקלטה' });
   const mime = String(req.headers['content-type'] || 'audio/webm').split(';')[0];

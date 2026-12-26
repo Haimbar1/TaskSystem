@@ -13,7 +13,7 @@ import TaskFormModal from '../components/TaskFormModal.jsx';
 import ProjectPicker, { ProjectPill } from '../components/ProjectPicker.jsx';
 import ProjectReviewModal from '../components/ProjectReviewModal.jsx';
 import { useTaskProjects } from '../lib/taskProjects.js';
-import VoiceInput, { appendSpoken } from '../components/VoiceInput.jsx';
+import VoiceInput from '../components/VoiceInput.jsx';
 import { useRecordingActive, openRecorder } from '../lib/activeRecording.js';
 
 const toDate = (v) => (v ? String(v).slice(0, 10) : null);
@@ -41,6 +41,7 @@ export default function MeetingDetailView() {
   const [reviewProject, setReviewProject] = useState(false);
   const recActive = useRecordingActive();
   const [m, setM] = useState(null);
+  const summaryRef = useRef(null);
   const [users, setUsers] = useState([]);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
@@ -250,7 +251,7 @@ export default function MeetingDetailView() {
           <span className="text-gray-700">כותרת</span>
           <div className="mt-1 flex gap-2 items-center">
             <input value={m.title} onChange={(e) => set({ title: e.target.value })} className="w-full border rounded px-2 py-1.5" />
-            <VoiceInput onText={(t) => set({ title: appendSpoken(m.title, t) })} />
+            <VoiceInput value={m.title} onChange={(title) => set({ title })} />
           </div>
         </label>
         {/* when the meeting took place: the recording's start; older meetings show when they were summarized
@@ -286,8 +287,8 @@ export default function MeetingDetailView() {
           <span className="text-xs text-gray-500">משימות שייווצרו מהישיבה ישויכו לפרויקט הזה</span>
         </div>
         <label className="block text-sm">
-          <span className="text-gray-700">סיכום</span> <VoiceInput onText={(t) => set({ summary: appendSpoken(m.summary, t) })} />
-          <textarea value={m.summary} onChange={(e) => set({ summary: e.target.value })} rows={16} className="mt-1 w-full border rounded px-2 py-1.5" />
+          <span className="text-gray-700">סיכום</span> <VoiceInput value={m.summary} onChange={(summary) => set({ summary })} field={summaryRef} />
+          <textarea ref={summaryRef} value={m.summary} onChange={(e) => set({ summary: e.target.value })} rows={16} className="mt-1 w-full border rounded px-2 py-1.5" />
         </label>
 
         <MeetingInfographic

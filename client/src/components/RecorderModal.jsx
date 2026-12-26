@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAppContext } from '../context/AppContext.jsx';
 import ActionItemsEditor from './ActionItemsEditor.jsx';
-import VoiceInput, { appendSpoken } from './VoiceInput.jsx';
+import VoiceInput from './VoiceInput.jsx';
 import { splitAudioFile, MAX_SINGLE } from '../lib/audioSplit.js';
 import { pickFromGoogleDrive } from '../lib/googleDrive.js';
 import { startRecordingJob } from '../lib/recordingJobs.js';
@@ -674,7 +674,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
                     <span className="text-gray-700">שם הישיבה (אפשר להשאיר ריק, יוצע אוטומטית)</span>
                     <div className="mt-1 flex gap-2 items-center">
                       <input value={title} onChange={(e) => setTitle(e.target.value)} className="w-full border rounded px-2 py-1.5" />
-                      <VoiceInput onText={(t) => setTitle((v) => appendSpoken(v, t))} />
+                      <VoiceInput value={title} onChange={setTitle} />
                     </div>
                   </label>
                   <div className="block text-sm">
@@ -710,7 +710,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
                   <span className="text-gray-700">הקשר שיעזור להבין (אופציונלי)</span>
                   <div className="mt-1 flex gap-2 items-center">
                     <input value={hint} onChange={(e) => setHint(e.target.value)} placeholder="למשל: ישיבת צוות מכירות, נושא הלקוח X" className="w-full border rounded px-2 py-1.5" />
-                    <VoiceInput onText={(t) => setHint((v) => appendSpoken(v, t))} />
+                    <VoiceInput value={hint} onChange={setHint} />
                   </div>
                 </label>
               )}

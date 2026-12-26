@@ -30,3 +30,11 @@ The Sunday–Thursday 08:00–17:00 send window is off for the whole task system
 `server/src/services/sendWindow.js`. Every message (task updates, notes, meeting summaries) goes out at
 once, any hour, any day; whatever was waiting in the queue goes on the next hourly cron run. The daily
 overdue reminder still skips Friday and Saturday. Set the constant to `false` to bring the window back.
+
+## 🎤 shows the words while the person speaks (Haim, 2026-12-26)
+
+`VoiceInput.jsx` (`value` / `onChange`, `field` = a ref to a textarea) writes into the field live, through the
+browser's own dictation (`client/src/lib/liveSpeech.js`; the same file is MarketingSystem's `src/utils/liveSpeech.ts`,
+keep in sync). Where that doesn't work it records and transcribes at the end (`/api/dictation`) as before. The task
+description is arranged into tick boxes only after the person stops (`/api/dictation/checklist`). Meeting / task
+recordings (`RecorderModal`) are still transcribed after the recording: they tell the speakers apart.

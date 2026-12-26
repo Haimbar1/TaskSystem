@@ -37,6 +37,7 @@ overdue reminder still skips Friday and Saturday. Set the constant to `false` to
 browser's own dictation (`client/src/lib/liveSpeech.js`; the same file is MarketingSystem's `src/utils/liveSpeech.ts`,
 keep in sync). Where that doesn't work it records and transcribes at the end (`/api/dictation`) as before. Once the
 person stops, the words are corrected (`/api/dictation/polish` → `polishDictation`: misheard words, the business's
-people / project names, punctuation; `isCorrection` refuses anything that isn't just that) and a task description is
+people / project names, punctuation; Claude with the business's Anthropic key, else Gemini — the portal gives the task
+system the Gemini key of every business, the Anthropic one only with pricing / SEO / partner finder; `isCorrection` refuses anything that isn't just that) and a task description is
 arranged into tick boxes; only if nobody typed meanwhile, with "↩️ בטל תיקון" next to the button. Meeting / task
 recordings (`RecorderModal`) are still transcribed after the recording: they tell the speakers apart.

@@ -87,8 +87,19 @@ const FACE_CSS = `
 .af-thinking { animation: af-sway 1.8s ease-in-out infinite; }
 .af-talking .af-mouth { animation: af-talk 0.32s ease-in-out infinite alternate; }
 .af-happy { animation: af-hop 0.55s ease-out 2; }
+/* af-call (the floating button, while closed): every 9 seconds it looks around, winks and hops, to be noticed */
+.af-call { animation: af-notice 9s ease-in-out 2s infinite; }
+.af-call .af-eyes { animation: af-blink 4.5s 2s infinite; } /* timed so a blink never hides the wink */
+.af-call .af-look { animation: af-glance 9s ease-in-out 2s infinite; }
+.af-call .af-brows { animation: af-lift 9s ease-in-out 2s infinite; }
+.af-wink { transform-box: fill-box; transform-origin: center; }
+.af-call .af-wink { animation: af-wink 9s ease-in-out 2s infinite; }
 .af-hello { animation: af-wiggle 0.9s ease-in-out 2; }
 @keyframes af-blink { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(0.08); } }
+@keyframes af-glance { 0%, 34%, 100% { transform: translate(0, 0); } 4%, 9% { transform: translate(-4.2px, 0); } 13%, 18% { transform: translate(4.2px, 0); } 22%, 30% { transform: translate(-1.5px, -3.6px); } }
+@keyframes af-lift { 0%, 20%, 34%, 100% { transform: translateY(0); } 23%, 31% { transform: translateY(-3px); } }
+@keyframes af-wink { 0%, 25%, 30%, 100% { transform: scaleY(1); } 27%, 28.5% { transform: scaleY(0.1); } }
+@keyframes af-notice { 0%, 21%, 34%, 100% { transform: none; } 24% { transform: translateY(-6px) rotate(-7deg); } 27% { transform: rotate(6deg); } 30% { transform: translateY(-3px) rotate(-4deg); } }
 @keyframes af-talk { from { transform: scaleY(0.45); } to { transform: scaleY(1); } }
 @keyframes af-sway { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(5deg); } }
 @keyframes af-hop { 0%, 100% { transform: translateY(0); } 45% { transform: translateY(-5px); } }
@@ -151,9 +162,11 @@ const AssistantFace: React.FC<{ mood?: FaceMood; size?: number; className?: stri
       <g className="af-look">
         <g className="af-eyes" fill="#1F2937">
           <circle cx="22" cy="31" r="3.9" />
-          <circle cx="42" cy="31" r="3.9" />
           <circle cx="23.5" cy="29.4" r="1.3" fill="#fff" />
-          <circle cx="43.5" cy="29.4" r="1.3" fill="#fff" />
+          <g className="af-wink">
+            <circle cx="42" cy="31" r="3.9" />
+            <circle cx="43.5" cy="29.4" r="1.3" fill="#fff" />
+          </g>
         </g>
       </g>
       <path className="af-mouth" d={MOUTH[mood]} fill={open ? '#9F2D3A' : 'none'} stroke="#7A2E1E" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
@@ -766,7 +779,7 @@ export function HelpWidget({
           title={`${title} — איך עושים את זה?`}
           className={`w-14 h-14 rounded-full bg-white ring-2 ${t.edge} shadow-xl flex items-center justify-center transition-transform hover:scale-110 active:scale-95 cursor-pointer`}
         >
-          {open ? <IconX className={`w-6 h-6 ${t.ink}`} /> : <AssistantFace mood={mood} size={48} className={hello ? 'af-hello' : ''} />}
+          {open ? <IconX className={`w-6 h-6 ${t.ink}`} /> : <AssistantFace mood={mood} size={48} className={hello ? 'af-hello' : mood === 'idle' ? 'af-call' : ''} />}
         </button>
       </div>
     </>

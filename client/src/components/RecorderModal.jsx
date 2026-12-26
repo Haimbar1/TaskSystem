@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAppContext } from '../context/AppContext.jsx';
 import ActionItemsEditor from './ActionItemsEditor.jsx';
-import VoiceInput from './VoiceInput.jsx';
+import VoiceInput, { appendSpoken } from './VoiceInput.jsx';
+import { canSpeakLive, speakLive } from '../lib/liveSpeech.js';
 import { splitAudioFile, MAX_SINGLE } from '../lib/audioSplit.js';
 import { pickFromGoogleDrive } from '../lib/googleDrive.js';
 import { startRecordingJob } from '../lib/recordingJobs.js';
@@ -91,10 +92,21 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
   const lostAt = useRef(0);
   const recStateRef = useRef('idle');
   recStateRef.current = recState;
+  // "הקלטת משימה חדשה": the words appear while the person speaks, can be corrected, and the task is made from
+  // them — no audio is kept (Haim, 2026-12-26). A phone can't record and show words at once, so it is one or the
+  // other; where live words don't work it records as before. talk: idle | on (listening) | off (stopped, text kept)
+  const [talk, setTalk] = useState('idle');
+  const [said, setSaid] = useState('');
+  const saidRef = useRef('');
+  saidRef.current = said;
+  const live = useRef(null);
+  const makeAfter = useRef(false); // "סיים" was pressed: make the task once the last words are in
+  const recordNext = useRef(false); // nothing was heard live: the next start records
+  const saidBox = useRef(null);
   // a recording waiting for its summary (step "questions") is kept like one being made (Haim, 2026-12-12: left at
   // the summary step and came back to nothing)
   const waiting = step === 'questions' && recState === 'idle';
-  useEffect(() => { setRecordingActive(recState !== 'idle' || waiting); }, [recState, waiting]);
+  useEffect(() => { setRecordingActive(recState !== 'idle' || waiting || talk !== 'idle'); }, [recState, waiting, talk]);
 
   useEffect(() => {
     api.getUsers().then(setUsers).catch(() => {});
@@ -108,6 +120,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
       });
     } else if (!review) findRecordingBackup().then(setBackup);
     return () => {
+      live.current?.abort();
       finishing.current = true; // the stopping tracks must not start another piece
       setRecordingActive(false);
       clearInterval(timer.current);
@@ -239,11 +252,64 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
 
   // closing or refreshing the browser tab while recording asks first (switching tabs is fine)
   useEffect(() => {
-    if (recState === 'idle' && !waiting) return undefined;
+    if (recState === 'idle' && !waiting && talk === 'idle') return undefined;
     const warn = (e) => { e.preventDefault(); e.returnValue = ''; };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [recState, waiting]);
+  }, [recState, waiting, talk]);
+
+  useLayoutEffect(() => {
+    if (!live.current) return;
+    live.current.typed(said);
+    if (saidBox.current) saidBox.current.scrollTop = saidBox.current.scrollHeight;
+  }, [said]);
+
+  function begin() {
+    if (initialKind === 'tasks' && canSpeakLive() && !recordNext.current) return speak();
+    recordNext.current = false;
+    return start();
+  }
+  function speak() {
+    setError('');
+    makeAfter.current = false;
+    setTalk('on');
+    holdScreen();
+    live.current = speakLive({
+      base: saidRef.current,
+      join: appendSpoken,
+      write: (text) => { saidRef.current = text; setSaid(text); },
+      quietRounds: 8, // thinking what to say next doesn't end it
+      onEnd: ({ failed, error: why }) => {
+        live.current = null;
+        releaseScreen();
+        const text = saidRef.current.trim();
+        if (!text) {
+          setTalk('idle');
+          if (failed) return start(); // no live words in this browser
+          recordNext.current = true;
+          return setError('לא נשמע דיבור. לחצו שוב על "התחל הקלטה" ונסו.');
+        }
+        setTalk('off');
+        if (makeAfter.current) return analyze(text);
+        if (why || failed) setError('ההקשבה נעצרה. מה שנאמר נשמר — אפשר ללחוץ על "המשך לדבר".');
+      },
+    });
+  }
+  function finishTalk() {
+    if (!live.current) return analyze(said.trim());
+    makeAfter.current = true;
+    live.current.stop();
+  }
+  function cancelTalk() {
+    if (said.trim() && !window.confirm('לבטל? מה שנאמר עד עכשיו יימחק.')) return false;
+    live.current?.abort();
+    live.current = null;
+    releaseScreen();
+    setSaid('');
+    setError('');
+    setTalk('idle');
+    return true;
+  }
 
   async function start() {
     setError('');
@@ -420,7 +486,8 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
 
   // Upload, transcription and summary run in the background (lib/recordingJobs.js, shown by
   // RecordingJobsToast) so the window can close and the person goes on working.
-  function analyze() {
+  // text: the words said live, instead of a recording
+  function analyze(text) {
     const participants =
       kind === 'meeting'
         ? [
@@ -429,7 +496,8 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
           ]
         : [];
     startRecordingJob({
-      pieces: pieces.current,
+      text: typeof text === 'string' ? text : undefined,
+      pieces: typeof text === 'string' ? [] : pieces.current,
       fileGroups: fileGroups.current.reduce((n, g) => n + g.count, 0) === pieces.current.length ? fileGroups.current : [],
       kind,
       title: title.trim(),
@@ -438,7 +506,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
       participants,
       defaultAssignee,
       defaultDue,
-      backupId: session.current,
+      backupId: typeof text === 'string' ? undefined : session.current,
       startedAt: startedAt.current,
     });
     onClose();
@@ -569,7 +637,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
               </button>
             </div>
           ) : recState === 'idle' ? (
-            <button onClick={onClose} className="text-gray-400 hover:text-gray-700 text-lg" aria-label="סגירה">✕</button>
+            <button onClick={() => (talk === 'idle' || cancelTalk()) && onClose()} className="text-gray-400 hover:text-gray-700 text-lg" aria-label="סגירה">✕</button>
           ) : (
             <button onClick={() => setMinimized(true)} className="text-gray-500 hover:text-gray-800 text-sm" title="ההקלטה ממשיכה ברקע">מזער ▁</button>
           )}
@@ -621,7 +689,30 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
                     )}
                 </>
               )}
-              <div className="text-3xl font-mono text-gray-800">{fmt(seconds)}</div>
+              {talk !== 'idle' && (
+                <div className="space-y-2">
+                  <div className={`text-sm ${talk === 'on' ? 'text-red-600 animate-pulse' : 'text-amber-600'}`}>{talk === 'on' ? '● מקשיב — דברו, המילים נכתבות כאן' : 'ההקשבה נעצרה'}</div>
+                  <textarea
+                    ref={saidBox}
+                    value={said}
+                    onChange={(e) => setSaid(e.target.value)}
+                    rows={7}
+                    placeholder="המילים יופיעו כאן תוך כדי הדיבור…"
+                    className="w-full border rounded p-2 text-base text-right resize-y"
+                  />
+                  <p className="text-xs text-gray-500">אפשר לתקן את הטקסט. המשימה תיווצר ממה שכתוב כאן.</p>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    {talk === 'on' ? (
+                      <button onClick={() => live.current?.stop()} className="px-4 py-2 rounded-lg border">השהה</button>
+                    ) : (
+                      <button onClick={speak} className="px-4 py-2 rounded-lg border">🎙 המשך לדבר</button>
+                    )}
+                    <button onClick={finishTalk} disabled={!said.trim()} className="px-5 py-2 rounded-lg bg-teal-700 hover:bg-teal-600 disabled:opacity-40 text-white font-medium">סיים</button>
+                    <button onClick={cancelTalk} className="px-4 py-2 rounded-lg border border-red-300 text-red-700 hover:bg-red-50">בטל</button>
+                  </div>
+                </div>
+              )}
+              {talk === 'idle' && <div className="text-3xl font-mono text-gray-800">{fmt(seconds)}</div>}
               {recState === 'recording' && !interrupted && <div className="text-red-600 text-sm animate-pulse">● מקליט</div>}
               {recState !== 'idle' && interrupted && (
                 <div className="text-sm text-red-800 bg-red-50 border border-red-300 rounded p-3 space-y-2">
@@ -635,8 +726,8 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
               )}
               {recState === 'paused' && <div className="text-amber-600 text-sm">מושהה</div>}
               <div className="flex justify-center gap-2">
-                {recState === 'idle' && (
-                  <button onClick={start} className="px-5 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white font-medium">התחל הקלטה</button>
+                {recState === 'idle' && talk === 'idle' && (
+                  <button onClick={begin} className="px-5 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white font-medium">התחל הקלטה</button>
                 )}
                 {recState === 'recording' && (
                   <button onClick={pause} className="px-4 py-2 rounded-lg border">השהה</button>
@@ -651,7 +742,7 @@ export default function RecorderModal({ onClose, initialKind = null, review = nu
                   <button onClick={cancel} className="px-4 py-2 rounded-lg border border-red-300 text-red-700 hover:bg-red-50">בטל</button>
                 )}
               </div>
-              {recState === 'idle' && (
+              {recState === 'idle' && talk === 'idle' && (
                 <div className="pt-2 border-t">
                   <input ref={fileInput} type="file" multiple accept="audio/*,.m4a,.mp3,.wav,.ogg,.webm,.aac,.mp4" onChange={pickFile} className="hidden" />
                   <div className="flex flex-wrap gap-2">

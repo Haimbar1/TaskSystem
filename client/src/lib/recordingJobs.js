@@ -81,7 +81,8 @@ async function run(job) {
   }
   job.state = 'running';
   job.error = '';
-  const n = job.pieces.length;
+  // words said live (RecorderModal): nothing to upload or transcribe
+  const n = job.text ? 0 : job.pieces.length;
   const total = 2 * n + 1; // per piece: upload + transcription; then the summary
   const report = (done, label) => {
     job.pct = Math.min(99, Math.round((done / total) * 100));
@@ -133,8 +134,9 @@ async function run(job) {
       await watchServerJob(job);
       return;
     }
-    report(2 * n, 'מסכם…');
+    report(2 * n, job.text ? 'מכין את המשימה…' : 'מסכם…');
     const r = await api.analyzeRecording({
+      text: job.text || undefined,
       upload_ids: ids,
       // several files uploaded together: how many pieces each has, so the server reads them as separate files
       file_groups: job.fileGroups?.length > 1 ? job.fileGroups : undefined,

@@ -21,7 +21,7 @@ export class HttpError extends Error {
 export class ContinueLater extends Error {}
 
 // runStartedAt (background jobs only): when this run began — a piece is not started after 60s into the run.
-export async function analyzeUploads({ tenantId, creatorId, ids, fileGroups, mime, kind, title, hint, participants = [], noTasks, startedAt = null, runStartedAt = null, projectId = null }) {
+export async function analyzeUploads({ tenantId, creatorId, ids, text = '', fileGroups, mime, kind, title, hint, participants = [], noTasks, startedAt = null, runStartedAt = null, projectId = null }) {
   const parts = [];
   // the participants' voice samples, so their speech is named by their voice (read once, only if needed)
   let speakers = null;
@@ -75,6 +75,7 @@ export async function analyzeUploads({ tenantId, creatorId, ids, fileGroups, mim
   } else {
     transcript = parts.filter(Boolean).join('\n\n');
   }
+  if (text) transcript = text; // said live in the browser, no recording
   if (!transcript) throw new HttpError(422, 'לא זוהה דיבור בהקלטה');
   // the summary takes up to ~1.5 minutes: a late run leaves it to the next one (every piece is saved)
   if (runStartedAt && Date.now() - runStartedAt > 190000) throw new ContinueLater('the summary goes to the next run');

@@ -39,5 +39,8 @@ keep in sync). Where that doesn't work it records and transcribes at the end (`/
 person stops, the words are corrected (`/api/dictation/polish` → `polishDictation`: misheard words, the business's
 people / project names, punctuation; Claude with the business's Anthropic key, else Gemini — the portal gives the task
 system the Gemini key of every business, the Anthropic one only with pricing / SEO / partner finder; `isCorrection` refuses anything that isn't just that) and a task description is
-arranged into tick boxes; only if nobody typed meanwhile, with "↩️ בטל תיקון" next to the button. Meeting / task
-recordings (`RecorderModal`) are still transcribed after the recording: they tell the speakers apart.
+arranged into tick boxes; only if nobody typed meanwhile, with "↩️ בטל תיקון" next to the button. **"🎙 הקלטת משימה
+חדשה"** (`RecorderModal` `speak`, same day): the words are written live into a box that can be corrected, and the task
+is made from that text (`/api/meetings/analyze` { kind: 'tasks', text }) — no audio is kept, because a phone can't
+record and show words at once; no live words in the browser = it records as before. Meetings are still recorded and
+transcribed afterwards: they tell the speakers apart.

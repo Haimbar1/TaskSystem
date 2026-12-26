@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 // "העוזר" — the SmartEsek help assistant, the same in every system (WhastAppSystem, TaskSystem,
-// BotApp, the portal; the CRM has its own copy with the screenshot-library editor). A floating "?"
-// opens a chat that explains how to use the systems; the answer streams in, may show screenshots,
+// BotApp, the portal; the CRM has its own copy with the screenshot-library editor). A floating smiling
+// face (Haim, 2026-12-26 — people were afraid of a robot) opens a chat that explains how to use the systems; the answer streams in, may show screenshots,
 // and may offer "👆 הראה לי על המסך", which dims the page around the real button to click (found by
 // its text, step after step). The brain is the CRM's /api/help (server/helpBot.ts there): each
 // system's server forwards apiBase/ask, /suggestions and /images/:id to it with a signed
@@ -38,8 +38,8 @@ interface Props {
 }
 
 const THEMES = {
-  blue: { bg: 'bg-blue-600', hover: 'hover:bg-blue-700', soft: 'bg-blue-50 text-blue-800 border-blue-200 hover:bg-blue-100', ring: 'focus:ring-blue-500' },
-  green: { bg: 'bg-[#075E54]', hover: 'hover:bg-[#054D44]', soft: 'bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100', ring: 'focus:ring-[#075E54]' },
+  blue: { bg: 'bg-blue-600', hover: 'hover:bg-blue-700', soft: 'bg-blue-50 text-blue-800 border-blue-200 hover:bg-blue-100', ring: 'focus:ring-blue-500', edge: 'ring-blue-600', ink: 'text-blue-700' },
+  green: { bg: 'bg-[#075E54]', hover: 'hover:bg-[#054D44]', soft: 'bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100', ring: 'focus:ring-[#075E54]', edge: 'ring-[#075E54]', ink: 'text-[#075E54]' },
 };
 
 // ---------- tiny icons (no icon library in every system) ----------
@@ -52,23 +52,6 @@ const IconX = ({ className }: { className?: string }) => (
   <Svg className={className}>
     <path d="M18 6 6 18M6 6l12 12" />
   </Svg>
-);
-// The AI assistant: a chat bubble with a bot face (like the CRM's BotMessageSquare)
-const IconBot = ({ className }: { className?: string }) => (
-  <Svg className={className}>
-    <path d="M12 6V2H8" />
-    <path d="m8 18-4 4V8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2Z" />
-    <path d="M2 12h2M9 11v2M15 11v2M20 12h2" />
-  </Svg>
-);
-// The floating button's icon: the bot with a small AI sparkle
-const IconAssistant = ({ className }: { className?: string }) => (
-  <span className="relative">
-    <IconBot className={className} />
-    <svg viewBox="0 0 24 24" className="w-3 h-3 absolute -top-1.5 -left-1.5 text-amber-300" fill="currentColor">
-      <path d="M9.9 15.5a2 2 0 0 0-1.4-1.4l-6.1-1.6a.5.5 0 0 1 0-1l6.1-1.6a2 2 0 0 0 1.4-1.4l1.6-6.1a.5.5 0 0 1 1 0l1.6 6.1a2 2 0 0 0 1.4 1.4l6.1 1.6a.5.5 0 0 1 0 1l-6.1 1.6a2 2 0 0 0-1.4 1.4l-1.6 6.1a.5.5 0 0 1-1 0z" />
-    </svg>
-  </span>
 );
 const IconSend = ({ className }: { className?: string }) => (
   <Svg className={className}>
@@ -91,6 +74,92 @@ const Spinner = ({ className = 'w-4 h-4' }: { className?: string }) => (
     <path d="M21 12a9 9 0 1 1-6.2-8.6" />
   </Svg>
 );
+
+// ---------- the face (the CRM's AssistantFace.tsx + its .af-* styles — keep in step) ----------
+const FACE_CSS = `
+.af { display: block; overflow: visible; }
+.af-look { transform: translate(var(--af-x, 0), var(--af-y, 0)); transition: transform 0.12s ease-out; }
+.af-eyes, .af-mouth, .af-brows { transform-box: fill-box; transform-origin: center; }
+.af-eyes { animation: af-blink 4.6s infinite; }
+.af-listening { transform: rotate(-7deg); transition: transform 0.25s; }
+.af-listening .af-brows, .af-happy .af-brows { transform: translateY(-2px); }
+.af-thinking .af-look { transform: translate(1.5px, -3px); }
+.af-thinking { animation: af-sway 1.8s ease-in-out infinite; }
+.af-talking .af-mouth { animation: af-talk 0.32s ease-in-out infinite alternate; }
+.af-happy { animation: af-hop 0.55s ease-out 2; }
+.af-hello { animation: af-wiggle 0.9s ease-in-out 2; }
+@keyframes af-blink { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(0.08); } }
+@keyframes af-talk { from { transform: scaleY(0.45); } to { transform: scaleY(1); } }
+@keyframes af-sway { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(5deg); } }
+@keyframes af-hop { 0%, 100% { transform: translateY(0); } 45% { transform: translateY(-5px); } }
+@keyframes af-wiggle { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-12deg); } 75% { transform: rotate(12deg); } }
+@media (prefers-reduced-motion: reduce) { .af, .af * { animation: none !important; transition: none !important; } }
+`;
+type FaceMood = 'idle' | 'listening' | 'thinking' | 'talking' | 'happy' | 'sorry';
+
+const MOUTH: Record<FaceMood, string> = {
+  idle: 'M23 43 Q32 51 41 43',
+  listening: 'M26 44 Q32 49 38 44',
+  thinking: 'M28 45 Q34 49 39 44',
+  talking: 'M25 43 Q32 45 39 43 Q38 52 32 52 Q26 52 25 43 Z',
+  happy: 'M21 41 Q32 45 43 41 Q41 54 32 54 Q23 54 21 41 Z',
+  sorry: 'M26 47 Q32 44.5 38 47',
+};
+
+const AssistantFace: React.FC<{ mood?: FaceMood; size?: number; className?: string }> = ({ mood = 'idle', size = 48, className = '' }) => {
+  const ref = useRef<SVGSVGElement>(null);
+  useEffect(() => {
+    if (!window.matchMedia?.('(hover: hover) and (prefers-reduced-motion: no-preference)').matches) return;
+    let frame = 0;
+    const look = (e: PointerEvent) => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const el = ref.current;
+        if (!el) return;
+        const b = el.getBoundingClientRect();
+        const dx = e.clientX - (b.left + b.width / 2);
+        const dy = e.clientY - (b.top + b.height / 2);
+        const far = Math.hypot(dx, dy) || 1;
+        const k = Math.min(1, far / 120) * 2.4;
+        el.style.setProperty('--af-x', `${(dx / far) * k}px`);
+        el.style.setProperty('--af-y', `${(dy / far) * k}px`);
+      });
+    };
+    window.addEventListener('pointermove', look, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('pointermove', look);
+    };
+  }, []);
+  const open = mood === 'talking' || mood === 'happy';
+  return (
+    <svg ref={ref} viewBox="0 0 64 64" width={size} height={size} aria-hidden="true" className={`af af-${mood} ${className}`}>
+      <circle cx="32" cy="32" r="30" fill="#FFD15C" />
+      <path d="M12 21 Q20 5 34 7 Q48 8 53 21 Q43 13 32 15 Q21 13 12 21 Z" fill="#7A4A1E" />
+      <circle cx="14.5" cy="41" r="4" fill="#FF9E80" opacity=".75" />
+      <circle cx="49.5" cy="41" r="4" fill="#FF9E80" opacity=".75" />
+      <g className="af-brows" stroke="#7A4A1E" strokeWidth="2.2" strokeLinecap="round" fill="none">
+        <path d="M17 20.5 Q22 17.5 27 20" />
+        <path d="M37 20 Q42 17.5 47 20.5" />
+      </g>
+      <g fill="#fff" stroke="#1E3A8A" strokeWidth="2.6">
+        <circle cx="22" cy="31" r="8.6" />
+        <circle cx="42" cy="31" r="8.6" />
+        <path d="M30.6 30 Q32 28.6 33.4 30" fill="none" />
+        <path d="M13.4 29.5 L6 27 M50.6 29.5 L58 27" fill="none" strokeLinecap="round" />
+      </g>
+      <g className="af-look">
+        <g className="af-eyes" fill="#1F2937">
+          <circle cx="22" cy="31" r="3.9" />
+          <circle cx="42" cy="31" r="3.9" />
+          <circle cx="23.5" cy="29.4" r="1.3" fill="#fff" />
+          <circle cx="43.5" cy="29.4" r="1.3" fill="#fff" />
+        </g>
+      </g>
+      <path className="af-mouth" d={MOUTH[mood]} fill={open ? '#9F2D3A' : 'none'} stroke="#7A2E1E" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+};
 
 // ---------- "show me": find the real button by its text and point at it ----------
 const TOUR_EVENT = 'smartesek-help-tour';
@@ -410,6 +479,36 @@ export function HelpWidget({
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [turns, busy, showMenu]);
 
+  const lastTurn = turns[turns.length - 1];
+  const mood: FaceMood = lastTurn?.writing ? 'talking' : busy ? 'thinking' : lastTurn?.error ? 'sorry' : 'idle';
+  // A small hello next to the button, once a day (not inside another system's window)
+  const [hello, setHello] = useState(false);
+  useEffect(() => {
+    const key = 'smartesek_assistant_hello';
+    const today = new Date().toDateString();
+    try {
+      if (window.self !== window.top || localStorage.getItem(key) === today) return;
+    } catch {
+      return;
+    }
+    const show = setTimeout(() => {
+      setHello(true);
+      try {
+        localStorage.setItem(key, today);
+      } catch {
+        /* shown again next time */
+      }
+    }, 3000);
+    const hide = setTimeout(() => setHello(false), 13000);
+    return () => {
+      clearTimeout(show);
+      clearTimeout(hide);
+    };
+  }, []);
+  useEffect(() => {
+    if (open) setHello(false);
+  }, [open]);
+
   const attach = async (file: Blob | null | undefined) => {
     if (!file) return;
     try {
@@ -485,7 +584,7 @@ export function HelpWidget({
         >
           <div className={`${t.bg} text-white px-4 py-3 flex items-center justify-between shrink-0`}>
             <div className="flex items-center gap-2">
-              <IconBot className="w-5 h-5" />
+              <AssistantFace mood={mood} size={40} />
               <div>
                 <div className="font-bold leading-tight">{title}</div>
                 <div className="text-[10px] text-white/75 leading-tight">{subtitle}</div>
@@ -564,7 +663,10 @@ export function HelpWidget({
             {(showMenu || turns.length === 0) && (
               <div className="space-y-3">
                 {turns.length === 0 && (
-                  <div className="text-xs text-gray-600 leading-relaxed">{welcome}</div>
+                  <div className="flex items-start gap-3">
+                    <AssistantFace size={60} mood={mood} className="af-hello shrink-0" />
+                    <div className="text-xs text-gray-600 leading-relaxed">{welcome}</div>
+                  </div>
                 )}
                 {groups === null ? (
                   <div className="text-xs text-gray-400 flex items-center gap-2">
@@ -646,15 +748,27 @@ export function HelpWidget({
 
       <Spotlight />
 
-      <button
-        type="button"
-        data-help-ui
-        onClick={() => setOpen((v) => !v)}
-        title={`${title} — איך עושים את זה?`}
-        className={`${buttonClassName} z-[9990] w-12 h-12 rounded-full ${t.bg} ${t.hover} text-white shadow-xl flex items-center justify-center transition-transform hover:scale-105 cursor-pointer`}
-      >
-        {open ? <IconX className="w-5 h-5" /> : <IconAssistant className="w-6 h-6" />}
-      </button>
+      <style>{FACE_CSS}</style>
+      <div data-help-ui dir="rtl" className={`${buttonClassName} z-[9990]`}>
+        {hello && !open && (
+          <div className="absolute bottom-full right-0 mb-2.5 w-max max-w-[240px] flex items-center gap-1 bg-white border border-gray-200 shadow-lg rounded-2xl rounded-br-sm pr-3 pl-1 py-2 text-sm">
+            <button type="button" onClick={() => setOpen(true)} className="text-right text-gray-900 cursor-pointer">
+              <b>היי!</b> צריכים עזרה? אני כאן
+            </button>
+            <button type="button" title="סגור" onClick={() => setHello(false)} className="p-1.5 text-gray-400 hover:text-gray-700 cursor-pointer">
+              <IconX className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          title={`${title} — איך עושים את זה?`}
+          className={`w-14 h-14 rounded-full bg-white ring-2 ${t.edge} shadow-xl flex items-center justify-center transition-transform hover:scale-110 active:scale-95 cursor-pointer`}
+        >
+          {open ? <IconX className={`w-6 h-6 ${t.ink}`} /> : <AssistantFace mood={mood} size={48} className={hello ? 'af-hello' : ''} />}
+        </button>
+      </div>
     </>
   );
 }

@@ -35,6 +35,8 @@ overdue reminder still skips Friday and Saturday. Set the constant to `false` to
 
 `VoiceInput.jsx` (`value` / `onChange`, `field` = a ref to a textarea) writes into the field live, through the
 browser's own dictation (`client/src/lib/liveSpeech.js`; the same file is MarketingSystem's `src/utils/liveSpeech.ts`,
-keep in sync). Where that doesn't work it records and transcribes at the end (`/api/dictation`) as before. The task
-description is arranged into tick boxes only after the person stops (`/api/dictation/checklist`). Meeting / task
+keep in sync). Where that doesn't work it records and transcribes at the end (`/api/dictation`) as before. Once the
+person stops, the words are corrected (`/api/dictation/polish` → `polishDictation`: misheard words, the business's
+people / project names, punctuation; `isCorrection` refuses anything that isn't just that) and a task description is
+arranged into tick boxes; only if nobody typed meanwhile, with "↩️ בטל תיקון" next to the button. Meeting / task
 recordings (`RecorderModal`) are still transcribed after the recording: they tell the speakers apart.

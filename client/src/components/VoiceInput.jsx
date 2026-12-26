@@ -36,7 +36,8 @@ export default function VoiceInput({ value, onChange, onStart, field, checklist 
   const root = useRef(null);
   const live = useRef(null);
   const recordNext = useRef(false); // nothing was heard live: the next press records instead
-  const speechDone = useRef(false); // the words are already in the field, only being arranged into lines
+  const speechDone = useRef(false); // the words are already in the field, only being corrected
+  const [undo, setUndo] = useState(null); // { before, after } of the last correction
   const latest = useRef({});
   latest.current = { value: value || '', onChange };
 
@@ -64,6 +65,7 @@ export default function VoiceInput({ value, onChange, onStart, field, checklist 
 
   function start() {
     setError('');
+    setUndo(null);
     onStart?.();
     if (!canSpeakLive() || recordNext.current) {
       recordNext.current = false;
@@ -84,16 +86,20 @@ export default function VoiceInput({ value, onChange, onStart, field, checklist 
           return setState('idle');
         }
         if (why) setError('ההכתבה נעצרה — לחצו שוב כדי להמשיך');
-        // the task description: separate things said become lines with tick boxes
-        if (checklist && !edited) {
+        // words heard wrong are corrected; in the task description separate things also become tick-box lines
+        if (!edited) {
           speechDone.current = true;
           setState('sending');
           try {
-            const { text: lines } = await api.structureDictation(said);
+            const { text: fixed } = await api.polishDictation({ text: said, before: base, checklist });
             // only if nobody touched the text meanwhile
-            if (lines?.includes('☐') && latest.current.value === text) latest.current.onChange(appendSpoken(base, lines));
+            const after = appendSpoken(base, fixed);
+            if (fixed && after !== text && latest.current.value === text) {
+              latest.current.onChange(after);
+              setUndo({ before: text, after });
+            }
           } catch (err) {
-            console.warn('structuring the dictation failed:', err); // the words themselves are already in the field
+            console.warn('correcting the dictation failed:', err); // the words themselves are already in the field
           }
         }
         setState('idle');
@@ -172,7 +178,7 @@ export default function VoiceInput({ value, onChange, onStart, field, checklist 
         }
       >
         {state === 'sending' ? (
-          speechDone.current ? 'מסדר…' : 'מתמלל…'
+          speechDone.current ? 'מתקן…' : 'מתמלל…'
         ) : speaking ? (
           <>
             <span className="inline-block w-2.5 h-2.5 bg-white rounded-sm animate-pulse" />
@@ -192,6 +198,19 @@ export default function VoiceInput({ value, onChange, onStart, field, checklist 
           <span className="inline-block w-2 h-2 rounded-full bg-red-600 animate-pulse" />
           מקליט… דברו, ולחצו על הכפתור האדום כשתסיימו
         </span>
+      )}
+      {undo && state === 'idle' && value === undo.after && (
+        <button
+          type="button"
+          onClick={() => {
+            onChange(undo.before);
+            setUndo(null);
+          }}
+          title="הטקסט תוקן אוטומטית אחרי ההכתבה — לחצו כדי להחזיר את המילים כמו שנקלטו"
+          className="text-xs text-gray-500 underline hover:text-gray-700 whitespace-nowrap"
+        >
+          ↩️ בטל תיקון
+        </button>
       )}
       {error && <span className="text-xs text-red-600">{error}</span>}
     </span>
